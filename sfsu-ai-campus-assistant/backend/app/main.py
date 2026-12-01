@@ -55,6 +55,8 @@ app.add_middleware(
 # Define the expected request body
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
+    # Browser's IANA time zone; unknown or missing falls back to campus time.
+    timezone: str | None = Field(default=None, max_length=64)
 
 
 # Health check endpoint
@@ -76,7 +78,7 @@ async def chat(request: ChatRequest):
         documents = await retrieve_documents(question)
 
         # Step 2: Generate answer using Claude
-        answer = await generate_answer(question, documents)
+        answer = await generate_answer(question, documents, request.timezone)
 
         # Step 3: Send results to frontend
         return {

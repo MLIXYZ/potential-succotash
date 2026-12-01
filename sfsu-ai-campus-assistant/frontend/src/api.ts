@@ -15,7 +15,8 @@ export async function sendMessage(message: string, signal?: AbortSignal): Promis
     res = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message }),
+      // The browser's IANA zone (e.g. "America/Los_Angeles") so answers use the user's "today".
+      body: JSON.stringify({ message, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
       signal,
     });
   } catch (err) {

@@ -24,7 +24,10 @@ describe("sendMessage", () => {
     const [url, init] = fetchSpy.mock.calls[0];
     expect(url).toBe("/api/chat");
     expect(init?.method).toBe("POST");
-    expect(JSON.parse(String(init?.body))).toEqual({ message: "hello" });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      message: "hello",
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
   });
 
   it("maps a 502 to the temporarily-unavailable message", async () => {
