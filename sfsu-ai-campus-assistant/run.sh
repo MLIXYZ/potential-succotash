@@ -1,13 +1,4 @@
 #!/usr/bin/env bash
-# Pull latest code, update deps, (re)install the systemd unit, restart, health-check.
-#
-#   sudo bash run.sh              # pull + update + restart
-#   sudo bash run.sh --no-pull    # update + restart only
-#   sudo bash run.sh --status     # show service status + recent logs
-#
-# Run as a sudoer (e.g. mark). Git/pip run as the `deploy` user; systemctl as root.
-# The server checkout tracks the `deploy` branch, which CI fast-forwards with
-# main + the built frontend once all checks pass.
 set -euo pipefail
 
 APP_USER="deploy"
@@ -15,6 +6,9 @@ SERVICE="campus-assistant"
 PORT=8000
 ROOT="$(cd "$(dirname "$0")" && pwd)"          # .../sfsu-ai-campus-assistant
 REPO="$(cd "$ROOT/.." && pwd)"                 # .../potential-succotash
+BACKEND="$ROOT/backend"
+FRONTEND="$ROOT/frontend"
+VENV="$BACKEND/.venv"
 UNIT_SRC="$ROOT/deploy/$SERVICE.service"
 UNIT_DST="/etc/systemd/system/$SERVICE.service"
 HEALTH_URL="http://127.0.0.1:$PORT/api/health"
@@ -44,8 +38,24 @@ if $PULL; then
   fi
 fi
 
-step "Updating venv + dependencies"
-as_app bash "$ROOT/scripts/setup_venv.sh"
+step "Updating venv + Python dependencies"
+if [[ ! -x "$VENV/bin/python" ]]; then
+  echo "Creating $VENV"
+  as_app python3 -m venv "$VENV"
+fi
+as_app "$VENV/bin/pip" install --quiet --upgrade pip
+as_app "$VENV/bin/pip" install --quiet -r "$BACKEND/requirements.txt" -r "$BACKEND/requirements-ml.txt"
+echo "Python deps up to date ($(as_app "$VENV/bin/python" --version))"
+
+step "Building frontend"
+command -v npm >/dev/null || { echo "npm not found: sudo apt install nodejs npm"; exit 1; }
+if [[ -f "$FRONTEND/package-lock.json" ]]; then
+  as_app npm --prefix "$FRONTEND" ci --no-audit --no-fund
+else
+  as_app npm --prefix "$FRONTEND" install --no-audit --no-fund --package-lock=false
+fi
+as_app npm --prefix "$FRONTEND" run build
+echo "Frontend built into $FRONTEND/dist"
 
 step "Installing systemd unit"
 if ! cmp -s "$UNIT_SRC" "$UNIT_DST" 2>/dev/null; then
