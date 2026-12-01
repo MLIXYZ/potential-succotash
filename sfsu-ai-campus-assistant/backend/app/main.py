@@ -8,8 +8,11 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import BaseModel, Field
 
+from app.auth import close_auth, init_auth
+from app.auth import router as auth_router
 from app.services.claude_service import generate_answer
 from app.services.rag_service import (
     RetrievalError,
@@ -37,7 +40,9 @@ FRONTEND_DIST = Path(
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_rag()
+    init_auth()
     yield
+    close_auth()
     close_rag()
 
 
@@ -50,6 +55,9 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
+
+# Registered before the static-file mount below so /api/auth/* is matched first.
+app.include_router(auth_router)
 
 
 # Define the expected request body
@@ -93,6 +101,24 @@ async def chat(request: ChatRequest):
         )
 
 
+class SPAStaticFiles(StaticFiles):
+    """Static files plus a fallback for client-side routes.
+
+    The React app owns URLs like /chat, but there is no chat file on disk, so a
+    plain StaticFiles mount would answer a refresh on /chat with a 404. Any
+    missing non-API path gets index.html instead, and React Router takes over.
+    """
+
+    async def get_response(self, path, scope):
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            # A mistyped /api/... URL should stay a real 404, not an HTML page.
+            if exc.status_code == 404 and not path.startswith("api/"):
+                return await super().get_response("index.html", scope)
+            raise
+
+
 # Mounted last so /api/* routes above take precedence.
 if FRONTEND_DIST.is_dir():
-    app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")
+    app.mount("/", SPAStaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")
