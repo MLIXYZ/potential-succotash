@@ -22,3 +22,19 @@ export interface ChatResponse {
 export type ChatMessage =
   | { role: "user"; text: string }
   | { role: "assistant"; text: string; sources?: Source[]; location?: MapLocation };
+
+// Auth contract (backend/app/auth.py). There is no signup: the team creates
+// accounts with `python -m app.manage`. Passwords are hashed with bcrypt on the
+// server; the frontend only ever sends the plain password over the connection.
+//   POST /api/auth/login   { email, password } -> { user }
+//   POST /api/auth/logout                      -> 204
+//   GET  /api/auth/me                          -> { user }, or 401 when signed out
+// The session lives in an httpOnly cookie, so the frontend never sees a token.
+export interface User {
+  email: string;
+}
+
+export interface AuthCredentials {
+  email: string;
+  password: string;
+}

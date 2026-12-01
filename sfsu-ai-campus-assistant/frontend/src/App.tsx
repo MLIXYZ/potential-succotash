@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Alert from "@mui/material/Alert";
 import AppBar from "@mui/material/AppBar";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import Container from "@mui/material/Container";
 import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
@@ -9,6 +10,7 @@ import Toolbar from "@mui/material/Toolbar";
 import Typography from "@mui/material/Typography";
 import { keyframes } from "@mui/material/styles";
 import { sendMessage, ChatError, isAbort } from "./api";
+import { useAuth } from "./auth/AuthContext";
 import Message from "./components/Message";
 import Composer from "./components/Composer";
 import type { ChatMessage } from "./types";
@@ -52,6 +54,7 @@ function TypingIndicator() {
 }
 
 export default function App() {
+  const { user, signOut } = useAuth();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -93,11 +96,21 @@ export default function App() {
 
   return (
     <Box sx={{ minHeight: "100dvh", display: "flex", flexDirection: "column" }}>
-      <AppBar position="static" sx={{ borderBottom: 4, borderColor: "secondary.main" }}>
+      <AppBar position="sticky" sx={{ borderBottom: 4, borderColor: "secondary.main" }}>
         <Toolbar>
-          <Typography component="span" sx={{ fontSize: 18, fontWeight: 600 }}>
+          <Typography component="span" sx={{ fontSize: 18, fontWeight: 600, flexGrow: 1 }}>
             Campus Assistant
           </Typography>
+          {user && (
+            <>
+              <Typography component="span" sx={{ mr: 2, display: { xs: "none", sm: "block" } }}>
+                {user.email}
+              </Typography>
+              <Button color="inherit" onClick={() => void signOut()}>
+                Sign out
+              </Button>
+            </>
+          )}
         </Toolbar>
       </AppBar>
 
