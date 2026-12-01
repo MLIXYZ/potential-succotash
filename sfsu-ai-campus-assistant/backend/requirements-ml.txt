@@ -1,1 +1,2 @@
 llama-cpp-python==0.3.37
+huggingface-hub  # needed by Llama.from_pretrained to download the embedding model
