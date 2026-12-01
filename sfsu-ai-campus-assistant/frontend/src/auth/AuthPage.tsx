@@ -3,40 +3,20 @@ import type { FormEvent } from "react";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Link from "@mui/material/Link";
 import Paper from "@mui/material/Paper";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { AuthError, MOCK_AUTH } from "../api";
 import { useAuth } from "./AuthContext";
 
-type Mode = "signin" | "signup";
-
-const COPY = {
-  signin: {
-    subtitle: "Ask anything about SFSU. Sign in to get started.",
-    submit: "Sign in",
-    busy: "Signing in...",
-    switchPrompt: "New here?",
-    switchAction: "Create an account",
-  },
-  signup: {
-    subtitle: "Create an account to start asking questions.",
-    submit: "Create account",
-    busy: "Creating account...",
-    switchPrompt: "Already have an account?",
-    switchAction: "Sign in",
-  },
-} as const;
-
+// Sign in only. There is deliberately no "create account": the project team
+// creates every account by hand, so the page has nothing to offer a stranger.
 export default function AuthPage() {
-  const { signIn, signUp } = useAuth();
-  const [mode, setMode] = useState<Mode>("signin");
+  const { signIn } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const copy = COPY[mode];
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -44,21 +24,12 @@ export default function AuthPage() {
     setError("");
     setBusy(true);
     try {
-      const creds = { email: email.trim(), password };
-      await (mode === "signin" ? signIn(creds) : signUp(creds));
-      // On success the AuthGate swaps this page for the app, so there is
-      // nothing more to do here.
+      await signIn({ email: email.trim(), password });
+      // On success the route guard forwards to /chat, so there is nothing more to do here.
     } catch (err) {
       setError(err instanceof AuthError ? err.message : "Unexpected error. Please try again.");
       setBusy(false);
     }
-  }
-
-  function switchMode() {
-    // Clear the error so a "wrong password" message doesn't follow the user
-    // onto the other form, but keep what they typed.
-    setMode(mode === "signin" ? "signup" : "signin");
-    setError("");
   }
 
   return (
@@ -82,7 +53,9 @@ export default function AuthPage() {
           <Typography variant="h1" color="primary" gutterBottom>
             Campus Assistant
           </Typography>
-          <Typography color="text.secondary">{copy.subtitle}</Typography>
+          <Typography color="text.secondary">
+            Ask anything about SFSU. Sign in to get started.
+          </Typography>
         </Box>
 
         <Paper
@@ -117,17 +90,12 @@ export default function AuthPage() {
             name="password"
             label="Password"
             type="password"
-            // The two modes need different hints: "current-password" offers a
-            // saved login, "new-password" offers to generate and save one.
-            autoComplete={mode === "signin" ? "current-password" : "new-password"}
+            autoComplete="current-password"
             required
             fullWidth
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            helperText={mode === "signup" ? "8 to 72 characters." : undefined}
-            slotProps={{
-              htmlInput: { minLength: mode === "signup" ? 8 : undefined, maxLength: 72 },
-            }}
+            slotProps={{ htmlInput: { maxLength: 72 } }}
           />
 
           {error && (
@@ -137,15 +105,8 @@ export default function AuthPage() {
           )}
 
           <Button type="submit" variant="contained" size="large" fullWidth disabled={busy}>
-            {busy ? copy.busy : copy.submit}
+            {busy ? "Signing in..." : "Sign in"}
           </Button>
-
-          <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>
-            {copy.switchPrompt} {/* type="button" so toggling the mode never submits the form. */}
-            <Link component="button" type="button" onClick={switchMode} sx={{ fontWeight: 500 }}>
-              {copy.switchAction}
-            </Link>
-          </Typography>
         </Paper>
       </Box>
     </Box>

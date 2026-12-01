@@ -7,7 +7,6 @@ import {
   fetchSession as realFetchSession,
   login as realLogin,
   logout as realLogout,
-  signup as realSignup,
 } from "../api";
 import AppRoutes from "../routes";
 import { AuthProvider } from "./AuthContext";
@@ -18,13 +17,11 @@ vi.mock("../api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api")>()),
   fetchSession: vi.fn(),
   login: vi.fn(),
-  signup: vi.fn(),
   logout: vi.fn(),
 }));
 
 const fetchSession = vi.mocked(realFetchSession);
 const login = vi.mocked(realLogin);
-const signup = vi.mocked(realSignup);
 const logout = vi.mocked(realLogout);
 
 // MemoryRouter stands in for the browser's address bar, so each test can start
@@ -130,19 +127,12 @@ describe("sign-in page", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Unexpected error");
   });
 
-  it("switches to create-account mode, signs up and lands on /chat", async () => {
-    signup.mockResolvedValue({ email: "new@sfsu.edu" });
+  it("offers no way to create an account", async () => {
     renderAt("/");
 
-    await userEvent.click(await screen.findByRole("button", { name: "Create an account" }));
-    expect(screen.getByText("8 to 72 characters.")).toBeInTheDocument();
-
-    await fillForm("new@sfsu.edu", "longenough1");
-    await userEvent.click(screen.getByRole("button", { name: "Create account" }));
-
-    expect(await screen.findByText(CHAT_HEADING)).toBeInTheDocument();
-    expect(signup).toHaveBeenCalledWith({ email: "new@sfsu.edu", password: "longenough1" });
-    expect(login).not.toHaveBeenCalled();
+    await screen.findByRole("button", { name: "Sign in" });
+    expect(screen.queryByText(/create (an )?account/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/sign up/i)).not.toBeInTheDocument();
   });
 
   it("returns to the sign-in page after signing out of /chat", async () => {

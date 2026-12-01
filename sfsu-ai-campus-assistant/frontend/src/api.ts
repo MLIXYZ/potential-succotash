@@ -105,25 +105,6 @@ export async function login(creds: AuthCredentials): Promise<User> {
   return readUser(res);
 }
 
-export async function signup(creds: AuthCredentials): Promise<User> {
-  if (MOCK_AUTH) {
-    const user = { email: creds.email.trim().toLowerCase() };
-    writeMockUser(user);
-    return user;
-  }
-  const res = await postCredentials("signup", creds);
-  if (!res.ok) {
-    throw new AuthError(
-      res.status === 409
-        ? "An account with that email already exists. Try signing in instead."
-        : res.status === 422
-          ? "Check your email and use a password of 8 to 72 characters."
-          : "Couldn't create your account. Please try again.",
-    );
-  }
-  return readUser(res);
-}
-
 // Asked once on page load to restore an existing session. Any failure, including
 // being offline, simply means "not signed in", so this never throws.
 export async function fetchSession(): Promise<User | null> {

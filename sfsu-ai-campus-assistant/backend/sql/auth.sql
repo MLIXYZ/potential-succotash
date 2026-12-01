@@ -23,6 +23,6 @@ CREATE TABLE IF NOT EXISTS auth.sessions (
 CREATE INDEX IF NOT EXISTS sessions_expires_at_idx ON auth.sessions (expires_at);
 
 GRANT USAGE ON SCHEMA auth TO :"app_role";
-GRANT SELECT, INSERT ON auth.users TO :"app_role";
+GRANT SELECT, INSERT, UPDATE ON auth.users TO :"app_role";   -- UPDATE: set-password
 GRANT SELECT, INSERT, DELETE ON auth.sessions TO :"app_role";
 GRANT USAGE ON SEQUENCE auth.users_id_seq TO :"app_role";

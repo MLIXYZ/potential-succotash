@@ -1,9 +1,12 @@
 """Email + password authentication.
 
 Passwords are hashed with bcrypt and never stored or logged in plain text. A
-successful signup or login starts a session: a random token goes to the browser
+successful login starts a session: a random token goes to the browser
 in an httpOnly cookie (JavaScript can't read it), and only a SHA-256 digest of
 it is stored server side, so a leaked database does not leak live sessions.
+
+There is no public signup: accounts are created by the team with
+`python -m app.manage create-user` (see app/manage.py).
 
 Storage follows the same convention as the RAG service: USE_MOCK_AUTH=true
 (the default) keeps users in memory so the app runs with no database, and
@@ -96,6 +99,20 @@ class MemoryStore:
     def get_user(self, email: str) -> tuple[int, str] | None:
         with self._lock:
             return self._users.get(email)
+
+    def set_password(self, email: str, password_hash: str) -> bool:
+        with self._lock:
+            user = self._users.get(email)
+            if user is None:
+                return False
+            self._users[email] = (user[0], password_hash)
+            # A password change signs that account out everywhere.
+            self._sessions = {d: s for d, s in self._sessions.items() if s[0] != user[0]}
+            return True
+
+    def list_users(self) -> list[str]:
+        with self._lock:
+            return list(self._users)
 
     def create_session(self, user_id: int, digest: str, expires: datetime) -> None:
         with self._lock:
@@ -199,6 +216,22 @@ class PostgresStore:
             ).fetchone()
         return (row[0], row[1]) if row else None
 
+    def set_password(self, email: str, password_hash: str) -> bool:
+        with self._pool.connection() as conn:
+            row = conn.execute(
+                "UPDATE users SET password_hash = %s WHERE email = %s RETURNING id",
+                (password_hash, email),
+            ).fetchone()
+            if row is None:
+                return False
+            # A password change signs that account out everywhere.
+            conn.execute("DELETE FROM sessions WHERE user_id = %s", (row[0],))
+            return True
+
+    def list_users(self) -> list[str]:
+        with self._pool.connection() as conn:
+            return [r[0] for r in conn.execute("SELECT email FROM users ORDER BY id")]
+
     def create_session(self, user_id: int, digest: str, expires: datetime) -> None:
         with self._pool.connection() as conn:
             # Housekeeping on write keeps the table small without a background job.
@@ -238,6 +271,11 @@ def init_auth() -> None:
         return
     if _use_mock():
         _store = MemoryStore()
+        # In-memory users vanish on every restart, so local development can seed
+        # one account from .env (which is gitignored) instead of re-creating it.
+        dev_email, dev_password = os.getenv("AUTH_DEV_EMAIL"), os.getenv("AUTH_DEV_PASSWORD")
+        if dev_email and dev_password:
+            create_account(dev_email, dev_password)
         return
     dsn = os.environ.get("AUTH_DATABASE_URL")
     if not dsn:
@@ -250,6 +288,33 @@ def close_auth() -> None:
     if _store is not None:
         _store.close()
         _store = None
+
+
+def _checked_credentials(email: str, password: str) -> tuple[str, bytes]:
+    """Validate an email and password and return (normalized email, password bytes).
+    Raises ValueError, which pydantic's ValidationError subclasses, on bad input."""
+    creds = Credentials(email=email, password=password)
+    encoded = creds.password.encode()
+    if len(encoded) > BCRYPT_MAX_BYTES:
+        raise ValueError("Password must be at most 72 bytes")
+    return _normalize_email(creds.email), encoded
+
+
+def create_account(email: str, password: str) -> str:
+    """Create an account and return its normalized email. Raises EmailTaken."""
+    normalized, encoded = _checked_credentials(email, password)
+    _get_store().create_user(normalized, _hash_password(encoded))
+    return normalized
+
+
+def change_password(email: str, password: str) -> bool:
+    """Set a new password. Returns False if no such account."""
+    normalized, encoded = _checked_credentials(email, password)
+    return _get_store().set_password(normalized, _hash_password(encoded))
+
+
+def list_accounts() -> list[str]:
+    return _get_store().list_users()
 
 
 def _get_store() -> MemoryStore | PostgresStore:
@@ -293,25 +358,6 @@ async def current_user(session: str | None = Cookie(default=None)) -> str:
     if email is None:
         raise HTTPException(status_code=401, detail="Not signed in")
     return email
-
-
-@router.post("/signup", status_code=201)
-async def signup(creds: Credentials, response: Response):
-    password = creds.password.encode()
-    if len(password) > BCRYPT_MAX_BYTES:
-        raise HTTPException(status_code=422, detail="Password must be at most 72 bytes")
-
-    email = _normalize_email(creds.email)
-    # bcrypt is deliberately slow CPU work; a thread keeps the event loop free
-    # to serve other requests meanwhile.
-    password_hash = await asyncio.to_thread(_hash_password, password)
-    try:
-        user_id = await asyncio.to_thread(_get_store().create_user, email, password_hash)
-    except EmailTaken:
-        raise HTTPException(status_code=409, detail="Email already registered") from None
-
-    await _start_session(response, user_id)
-    return {"user": {"email": email}}
 
 
 @router.post("/login")
