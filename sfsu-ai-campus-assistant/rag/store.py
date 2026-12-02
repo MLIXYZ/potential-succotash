@@ -301,5 +301,10 @@ class Store:
             for r in rows
         ]
 
+    def ping(self) -> None:
+        """Raise if the database can't be reached (used by the readiness check)."""
+        with self._pool.connection(timeout=5) as conn:
+            conn.execute("SELECT 1")
+
     def close(self) -> None:
         self._pool.close()

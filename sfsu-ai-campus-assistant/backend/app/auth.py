@@ -22,8 +22,10 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 import bcrypt
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
+
+from app.ratelimit import login_limiter
 
 SESSION_COOKIE = "session"
 SESSION_TTL = timedelta(days=7)
@@ -131,6 +133,9 @@ class MemoryStore:
     def delete_session(self, digest: str) -> None:
         with self._lock:
             self._sessions.pop(digest, None)
+
+    def ping(self) -> None:
+        pass
 
     def close(self) -> None:
         pass
@@ -254,6 +259,10 @@ class PostgresStore:
         with self._pool.connection() as conn:
             conn.execute("DELETE FROM sessions WHERE token_hash = %s", (digest,))
 
+    def ping(self) -> None:
+        with self._pool.connection(timeout=5) as conn:
+            conn.execute("SELECT 1")
+
     def close(self) -> None:
         self._pool.close()
 
@@ -317,6 +326,17 @@ def list_accounts() -> list[str]:
     return _get_store().list_users()
 
 
+def auth_ready() -> bool:
+    """True when the session store can be reached (used by /api/ready)."""
+    if _store is None:
+        return False
+    try:
+        _store.ping()
+    except Exception:
+        return False
+    return True
+
+
 def _get_store() -> MemoryStore | PostgresStore:
     if _store is None:
         init_auth()
@@ -361,8 +381,12 @@ async def current_user(session: str | None = Cookie(default=None)) -> str:
 
 
 @router.post("/login")
-async def login(creds: Credentials, response: Response):
+async def login(creds: Credentials, request: Request, response: Response):
     email = _normalize_email(creds.email)
+    # Checked before bcrypt runs, so a flood of guesses can't also tie up the CPU.
+    client_ip = request.client.host if request.client else "unknown"
+    login_limiter.hit(f"ip:{client_ip}")
+    login_limiter.hit(f"email:{email}")
     user = await asyncio.to_thread(_get_store().get_user, email)
     # Always run one bcrypt comparison, even for unknown emails (see _DUMMY_HASH).
     stored_hash = user[1] if user else _DUMMY_HASH

@@ -16,6 +16,17 @@ def _use_mock() -> bool:
     return os.getenv("USE_MOCK_RAG", "true").lower() == "true"
 
 
+def _min_score() -> float:
+    """Chunks whose semantic (cosine) similarity is below this are dropped, so a
+    question with no good match reaches Claude as "no documents" instead of five
+    loosely related ones. 0 disables the cutoff.
+
+    0.35 was calibrated on 2026-12-02 against the db.603 corpus with
+    Qwen3-Embedding-0.6B: off-topic questions scored <= 0.27, relevant matches
+    >= 0.42. Re-check it if the embedding model changes."""
+    return float(os.getenv("RAG_MIN_SCORE", "0.35"))
+
+
 def init_rag() -> None:
     global _rag
     if _use_mock():
@@ -35,35 +46,60 @@ def close_rag() -> None:
             _rag = None
 
 
-async def retrieve_documents(question: str):
-    # Temporary mock data for development
+def rag_ready() -> bool:
+    """True when retrieval can answer: mock mode, or a loaded model plus a
+    reachable database."""
     if _use_mock():
-        if "library" in question.lower():
-            return [
-                {
-                    "title": "J. Paul Leonard Library",
-                    "content": (
-                        "The official J. Paul Leonard Library website "
-                        "is https://library.sfsu.edu/. "
-                        "This mock record does not contain hours or directions."
-                    ),
-                    "source": "https://library.sfsu.edu/",
-                }
-            ]
+        return True
+    if _rag is None:
+        return False
+    try:
+        _rag.store.ping()
+    except Exception:
+        return False
+    return True
 
-        if "semester" in question.lower():
-            return [
-                {
-                    "title": "SFSU Academic Calendar",
-                    "content": (
-                        "SFSU publishes academic calendars at "
-                        "https://academicresources.sfsu.edu/calendars. "
-                        "No semester start date is included in this mock."
-                    ),
-                    "source": "https://academicresources.sfsu.edu/calendars",
-                }
-            ]
 
+# Mock records mirror the shape of real ones, including the building row, so the
+# frontend's map card can be developed without the database.
+_MOCK_LIBRARY = {
+    "title": "J. Paul Leonard Library",
+    "content": (
+        "The official J. Paul Leonard Library website is https://library.sfsu.edu/. "
+        "This mock record does not contain hours or directions."
+    ),
+    "source": "https://library.sfsu.edu/",
+    "score": 1.0,
+    "building": {"name": "J. Paul Leonard Library", "alias": "LIB"},
+}
+_MOCK_CALENDAR = {
+    "title": "SFSU Academic Calendar",
+    "content": (
+        "SFSU publishes academic calendars at "
+        "https://academicresources.sfsu.edu/calendars. "
+        "No semester start date is included in this mock."
+    ),
+    "source": "https://academicresources.sfsu.edu/calendars",
+    "score": 1.0,
+    "building": None,
+}
+
+
+def _building(row: dict | None) -> dict | None:
+    if not row or not row.get("building_name"):
+        return None
+    return {"name": row["building_name"], "alias": row.get("abbreviation_or_alias")}
+
+
+async def retrieve_documents(question: str) -> list[dict]:
+    """Retrieved chunks, best first, as dicts with title, content, source (URL),
+    score (cosine similarity) and building (name/alias for building rows)."""
+    if _use_mock():
+        lowered = question.lower()
+        if "library" in lowered:
+            return [dict(_MOCK_LIBRARY)]
+        if "semester" in lowered:
+            return [dict(_MOCK_CALENDAR)]
         return []
 
     try:
@@ -73,11 +109,15 @@ async def retrieve_documents(question: str):
     except Exception as exc:
         raise RetrievalError("RAG retrieval failed") from exc
 
+    cutoff = _min_score()
     return [
         {
             "title": c.title,
             "content": c.text,
             "source": c.url,
+            "score": c.score,
+            "building": _building(c.row),
         }
         for c in chunks
+        if c.score >= cutoff
     ]

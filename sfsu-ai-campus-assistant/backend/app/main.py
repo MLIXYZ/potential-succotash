@@ -5,19 +5,23 @@ from pathlib import Path
 
 from anthropic import APIError
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.auth import close_auth, init_auth
+from app.auth import auth_ready, close_auth, current_user, init_auth
 from app.auth import router as auth_router
-from app.services.claude_service import generate_answer
+from app.ratelimit import chat_limiter
+from app.services.citations import cited_sources, find_location, group_by_source
+from app.services.claude_service import check_config, generate_answer
 from app.services.rag_service import (
     RetrievalError,
     close_rag,
     init_rag,
+    rag_ready,
     retrieve_documents,
 )
 
@@ -39,6 +43,7 @@ FRONTEND_DIST = Path(
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    check_config()
     init_rag()
     init_auth()
     yield
@@ -67,40 +72,58 @@ class ChatRequest(BaseModel):
     timezone: str | None = Field(default=None, max_length=64)
 
 
-# Health check endpoint
+# Liveness: the process is up. Used by run.sh and systemd-style checks.
 @app.get("/api/health")
 async def health_check():
     return {"status": "ok"}
 
 
-# Chat endpoint
+# Readiness: the process can actually answer (database, model, config).
+@app.get("/api/ready")
+async def readiness_check():
+    checks = {"auth": auth_ready(), "retrieval": rag_ready()}
+    try:
+        check_config()
+        checks["generation"] = True
+    except RuntimeError:
+        checks["generation"] = False
+    ready = all(checks.values())
+    return JSONResponse(
+        status_code=200 if ready else 503,
+        content={"status": "ready" if ready else "not ready", "checks": checks},
+    )
+
+
+# Chat endpoint. Requires a signed-in user: the frontend route guard only hides
+# the page, so the API has to enforce access itself.
 @app.post("/api/chat")
-async def chat(request: ChatRequest):
+async def chat(request: ChatRequest, user: str = Depends(current_user)):
     question = request.message.strip()
 
     if not question:
         raise HTTPException(status_code=422, detail="Message cannot be empty")
 
+    chat_limiter.hit(f"user:{user}")
+
     try:
-        # Step 1: Retrieve documents from RAG
-        documents = await retrieve_documents(question)
+        # Step 1: Retrieve chunks and merge them into one numbered document per source
+        documents = group_by_source(await retrieve_documents(question))
 
         # Step 2: Generate answer using Claude
         answer = await generate_answer(question, documents, request.timezone)
-
-        # Step 3: Send results to frontend
-        return {
-            "answer": answer,
-            "sources": [
-                {"title": doc["title"], "url": doc["source"]} for doc in documents
-            ],
-        }
 
     except (RetrievalError, APIError):
         logger.exception("Upstream AI service failure")
         raise HTTPException(
             status_code=502, detail="An AI service is temporarily unavailable"
         )
+
+    # Step 3: Send the answer with only the sources it cites
+    response = {"answer": answer, "sources": cited_sources(answer, documents)}
+    location = find_location(question, answer, documents)
+    if location:
+        response["location"] = location
+    return response
 
 
 class SPAStaticFiles(StaticFiles):

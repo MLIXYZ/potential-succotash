@@ -37,7 +37,7 @@ jobs:
         run: npm run lint -- --max-warnings=0
 
   backend:
-    name: Backend (flake8)
+    name: Backend (flake8, pytest)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -49,8 +49,13 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install flake8
+      - name: Install backend dependencies
         run: pip install -r backend/requirements-dev.txt
 
       - name: flake8
         run: flake8 backend rag
+
+      # Offline: mock Claude, mock retrieval and in-memory auth (see backend/tests/conftest.py).
+      - name: pytest
+        working-directory: sfsu-ai-campus-assistant/backend
+        run: python -m pytest -q

@@ -25,11 +25,15 @@ export async function sendMessage(message: string, signal?: AbortSignal): Promis
   }
 
   if (!res.ok) {
-    // The backend returns 502 when retrieval or Claude fails, 422 for bad input.
+    // 401: session missing/expired (chat requires sign-in), 429: rate limited,
+    // 502: retrieval or Claude failed, 422: bad input.
+    const messages: Record<number, string> = {
+      401: "Your session has expired. Please sign in again.",
+      429: "You're sending questions too quickly. Please wait a minute and try again.",
+      502: "The assistant is temporarily unavailable. Please try again in a moment.",
+    };
     throw new ChatError(
-      res.status === 502
-        ? "The assistant is temporarily unavailable. Please try again in a moment."
-        : "Something went wrong with that question. Please try again.",
+      messages[res.status] ?? "Something went wrong with that question. Please try again.",
     );
   }
   return (await res.json()) as ChatResponse;
