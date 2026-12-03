@@ -8,6 +8,9 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { AuthError, MOCK_AUTH } from "../api";
 import { useAuth } from "./AuthContext";
+import Turnstile from "./Turnstile";
+
+const TURNSTILE_SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY;
 
 // Sign in only. There is deliberately no "create account": the project team
 // creates every account by hand, so the page has nothing to offer a stranger.
@@ -17,6 +20,9 @@ export default function AuthPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileRound, setTurnstileRound] = useState(0);
+  const needsToken = Boolean(TURNSTILE_SITE_KEY) && !MOCK_AUTH;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -24,11 +30,19 @@ export default function AuthPage() {
     setError("");
     setBusy(true);
     try {
-      await signIn({ email: email.trim(), password });
+      await signIn({
+        email: email.trim(),
+        password,
+        ...(needsToken && turnstileToken ? { turnstile_token: turnstileToken } : {}),
+      });
       // On success the route guard forwards to /chat, so there is nothing more to do here.
     } catch (err) {
       setError(err instanceof AuthError ? err.message : "Unexpected error. Please try again.");
       setBusy(false);
+      if (needsToken) {
+        setTurnstileToken(null);
+        setTurnstileRound((n) => n + 1);
+      }
     }
   }
 
@@ -104,7 +118,21 @@ export default function AuthPage() {
             </Alert>
           )}
 
-          <Button type="submit" variant="contained" size="large" fullWidth disabled={busy}>
+          {needsToken && TURNSTILE_SITE_KEY && (
+            <Turnstile
+              key={turnstileRound}
+              siteKey={TURNSTILE_SITE_KEY}
+              onToken={setTurnstileToken}
+            />
+          )}
+
+          <Button
+            type="submit"
+            variant="contained"
+            size="large"
+            fullWidth
+            disabled={busy || (needsToken && !turnstileToken)}
+          >
             {busy ? "Signing in..." : "Sign in"}
           </Button>
         </Paper>
