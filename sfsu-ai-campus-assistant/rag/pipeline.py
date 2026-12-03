@@ -7,7 +7,7 @@ from typing import Any, Callable
 
 from .chunking import chunk_text
 from .config import Settings
-from .store import Chunk, Store, init_schema, render_text
+from .store import Chunk, Store, render_text
 
 _EMBED_SKIP = frozenset({"source_url", "observed_on"})
 
@@ -23,11 +23,6 @@ class RAG:
     @classmethod
     def from_env(cls) -> "RAG":
         return cls(Settings.from_env())
-
-    @staticmethod
-    def init_db(settings: Settings | None = None) -> None:
-        settings = settings or Settings.from_env()
-        init_schema(settings.database_url, settings.embed_dim, settings.db_schema)
 
     def retrieve(self, question: str, k: int = 5) -> list[Chunk]:
         return self.store.search(self.embedder.embed_query(question), question, k)

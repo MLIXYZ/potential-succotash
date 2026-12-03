@@ -52,7 +52,7 @@ def main() -> None:
         # this command exits. Refuse rather than silently do nothing useful.
         sys.exit(
             "USE_MOCK_AUTH=true keeps users in memory, so accounts created here would be "
-            "lost immediately. Set USE_MOCK_AUTH=false and AUTH_DATABASE_URL in backend/.env."
+            "lost immediately. Set USE_MOCK_AUTH=false and DATABASE_URL in backend/.env."
         )
 
     auth.init_auth()
