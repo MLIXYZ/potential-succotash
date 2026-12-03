@@ -52,3 +52,32 @@ def test_find_location_needs_location_intent_and_a_citation():
     docs = group_by_source([chunk(MAP, "rows", BURK)])
     assert find_location("What is taught in Burk Hall?", "Education [1].", docs) is None
     assert find_location("Where is Burk Hall?", "I don't know.", docs) is None
+
+
+THORNTON = {"name": "Thornton Hall", "alias": "TH",
+            "fact": "Academic building containing the Planetarium"}
+SSB = {"name": "Student Services Building", "alias": "SSB",
+       "fact": "Student services facility containing the OneStop Center"}
+
+
+def test_find_location_matches_building_description():
+    docs = group_by_source([chunk(MAP, "rows", SSB), chunk(MAP, "rows", THORNTON)])
+    assert find_location("Where is the planetarium?", "Thornton Hall [1].", docs)["name"] == (
+        "Thornton Hall"
+    )
+    assert find_location("Where is the OneStop Center?", "In SSB [1].", docs)["name"] == (
+        "Student Services Building"
+    )
+
+
+def test_find_location_ignores_buildings_only_named_in_the_answer():
+    # Baseline bug: the answer mentioned SSB while saying tutoring isn't listed.
+    docs = group_by_source([chunk(MAP, "rows", SSB)])
+    answer = "The sources only list the Student Services Building [1], not tutoring."
+    assert find_location("Where can I get tutoring?", answer, docs) is None
+
+
+def test_how_do_i_get_needs_to():
+    docs = group_by_source([chunk(MAP, "rows", BURK)])
+    assert find_location("How do I get counseling near Burk Hall?", "See [1].", docs) is None
+    assert find_location("How do I get to Burk Hall?", "See [1].", docs)["name"] == "Burk Hall"

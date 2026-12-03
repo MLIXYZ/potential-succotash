@@ -56,7 +56,11 @@ _MOCK_LIBRARY = {
     ),
     "source": "https://library.sfsu.edu/",
     "score": 1.0,
-    "building": {"name": "J. Paul Leonard Library", "alias": "LIB"},
+    "building": {
+        "name": "J. Paul Leonard Library",
+        "alias": "LIB",
+        "fact": "Library containing Sutro Library and Labor Archives",
+    },
 }
 _MOCK_CALENDAR = {
     "title": "SFSU Academic Calendar",
@@ -71,15 +75,24 @@ _MOCK_CALENDAR = {
 }
 
 
+# observed_on is when a row was collected, not an event date. Claude read it as
+# one ("Veterans Day ... observed date of November 14"), so it is not shown to Claude.
+_HIDDEN_FIELDS = frozenset({"observed_on"})
+
+
 def _building(row: dict | None) -> dict | None:
     if not row or not row.get("building_name"):
         return None
-    return {"name": row["building_name"], "alias": row.get("abbreviation_or_alias")}
+    return {
+        "name": row["building_name"],
+        "alias": row.get("abbreviation_or_alias"),
+        "fact": row.get("building_fact"),
+    }
 
 
 async def retrieve_documents(question: str) -> list[dict]:
     """Retrieved chunks, best first, as dicts with title, content, source (URL),
-    score (cosine similarity) and building (name/alias for building rows)."""
+    score (cosine similarity) and building (name/alias/fact for building rows)."""
     if _use_mock():
         lowered = question.lower()
         if "library" in lowered:
@@ -95,11 +108,13 @@ async def retrieve_documents(question: str) -> list[dict]:
     except Exception as exc:
         raise RetrievalError("RAG retrieval failed") from exc
 
+    from rag.store import render_text
+
     cutoff = _min_score()
     return [
         {
             "title": c.title,
-            "content": c.text,
+            "content": render_text(c.content, _HIDDEN_FIELDS),
             "source": c.url,
             "score": c.score,
             "building": _building(c.row),

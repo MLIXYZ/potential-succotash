@@ -137,3 +137,25 @@ def test_non_location_question_has_no_map(signed_in):
     assert "location" not in body
 
 
+async def test_live_retrieval_hides_collection_date(monkeypatch):
+    """observed_on is when a row was collected; Claude misread it as an event date."""
+    import json
+
+    from rag.store import Chunk
+
+    from app.services import rag_service
+
+    row = {"event_name": "Veterans Day", "start_date": "2026-11-11",
+           "observed_on": "2026-11-14", "source_url": "https://sfsu.edu/registrar"}
+    chunk = Chunk(content=json.dumps({"row": row}), source="05.csv", chunk_index=0,
+                  score=0.9, metadata={})
+
+    class FakeRAG:
+        def retrieve(self, question, k):
+            return [chunk]
+
+    monkeypatch.setenv("USE_MOCK_RAG", "false")
+    monkeypatch.setattr(rag_service, "_rag", FakeRAG())
+    [doc] = await rag_service.retrieve_documents("Is campus closed on Veterans Day?")
+    assert "2026-11-11" in doc["content"]
+    assert "2026-11-14" not in doc["content"]

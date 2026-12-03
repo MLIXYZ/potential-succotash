@@ -11,11 +11,18 @@ import re
 
 _CITATION = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 
-# Questions that ask where something is, rather than about it.
+# Questions that ask where something is, rather than about it. "how do I get"
+# alone is not enough ("how do I get counseling?"); it has to be "get to".
 _LOCATION_INTENT = re.compile(
-    r"\b(where|located|location|find|directions?|map|how (do|can) i get|get to|"
+    r"\b(where|located|location|find|directions?|map|get to|"
     r"which building|what building|building)\b",
     re.IGNORECASE,
+)
+
+# Words that say nothing about which place is meant.
+_STOPWORDS = frozenset(
+    "where what which building campus located location find directions does "
+    "have with from that this there sfsu state university near closest the".split()
 )
 
 CAMPUS_MAP_SUFFIX = "San Francisco"
@@ -63,21 +70,32 @@ def cited_sources(answer: str, documents: list[dict]) -> list[dict]:
     ]
 
 
-def _mentions(text: str, building: dict) -> bool:
-    if building["name"].lower() in text.lower():
-        return True
+def _match_score(question: str, building: dict) -> int:
+    """How strongly the question points at this building: 0 for not at all.
+
+    A name or abbreviation in the question is the strongest match. Otherwise
+    count the question's words found in the building's description, so "Where
+    is the planetarium?" matches Thornton Hall ("...containing the Planetarium").
+    The answer's text is never used: an answer like "the sources only list the
+    Student Services Building" must not put that building on the map."""
+    if building["name"].lower() in question.lower():
+        return 100
     alias = building.get("alias")
     # Aliases are short codes like "BH": match whole words, case-sensitively,
     # so "bus" in a sentence doesn't select the Business building.
-    return bool(alias) and re.search(rf"\b{re.escape(alias)}\b", text) is not None
+    if alias and re.search(rf"\b{re.escape(alias)}\b", question):
+        return 100
+    described = f"{building['name']} {building.get('fact') or ''}".lower()
+    words = {w for w in re.findall(r"[a-z]{4,}", question.lower()) if w not in _STOPWORDS}
+    return sum(1 for w in words if re.search(rf"\b{w}\b", described))
 
 
 def find_location(question: str, answer: str, documents: list[dict]) -> dict | None:
     """A verified campus building to show on the map, or None.
 
-    Only for questions about where something is, and only for a building row
-    from a source the answer cites. Prefer a building named in the question,
-    then one named in the answer."""
+    Only for questions about where something is, only for a building row from
+    a source the answer cites, and only when the question itself points at
+    that building (see _match_score). The best match wins."""
     if not _LOCATION_INTENT.search(question):
         return None
     candidates = [
@@ -85,11 +103,9 @@ def find_location(question: str, answer: str, documents: list[dict]) -> dict | N
         for n in cited_numbers(answer, len(documents))
         for building in documents[n - 1]["buildings"]
     ]
-    for text in (question, answer):
-        for building in candidates:
-            if _mentions(text, building):
-                return {
-                    "name": building["name"],
-                    "mapQuery": f"{building['name']}, {CAMPUS_MAP_SUFFIX}",
-                }
-    return None
+    scored = [(_match_score(question, b), i, b) for i, b in enumerate(candidates)]
+    best = max(scored, key=lambda s: (s[0], -s[1]), default=None)
+    if not best or best[0] == 0:
+        return None
+    building = best[2]
+    return {"name": building["name"], "mapQuery": f"{building['name']}, {CAMPUS_MAP_SUFFIX}"}
