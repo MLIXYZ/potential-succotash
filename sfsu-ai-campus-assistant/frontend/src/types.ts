@@ -11,6 +11,8 @@ export interface Source {
 export interface MapLocation {
   name: string;
   mapQuery?: string;
+  lat?: number;
+  lon?: number;
 }
 
 export interface ChatResponse {

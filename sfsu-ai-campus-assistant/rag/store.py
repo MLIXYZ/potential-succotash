@@ -13,6 +13,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     Engine,
+    Float,
     ForeignKey,
     Integer,
     MetaData,
@@ -56,6 +57,15 @@ chunks = Table(
     Column("content", Text, nullable=False),
     Column("content_tsv", TSVECTOR),
     Column("embedding", Vector()),
+)
+
+building_coordinates = Table(
+    "building_coordinates",
+    _metadata,
+    Column("name", Text, primary_key=True),
+    Column("lat", Float, nullable=False),
+    Column("lon", Float, nullable=False),
+    Column("osm_ref", Text),
 )
 
 _pg_extension = table("pg_extension", column("extname"), column("extversion"))
@@ -338,6 +348,17 @@ class Store:
         )
         with self._engine.begin() as conn:
             conn.execute(stmt, [{"chunk_id": cid, "vec": vec} for cid, vec in rows])
+
+    def building_coordinates(self) -> dict[str, tuple[float, float]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                select(
+                    building_coordinates.c.name,
+                    building_coordinates.c.lat,
+                    building_coordinates.c.lon,
+                )
+            ).all()
+        return {r[0]: (r[1], r[2]) for r in rows}
 
     def delete_document(self, source: str) -> bool:
         with self._engine.begin() as conn:

@@ -97,18 +97,23 @@ function Placeholder({ name }: { name: string }) {
 
 export default function MapCard({ location }: { location: MapLocation }) {
   const query = location.mapQuery || location.name;
-  const [point, setPoint] = useState<Point | null>(null);
+  const { lat, lon } = location;
+  const hasCoordinates = lat !== undefined && lon !== undefined;
+  const [found, setFound] = useState<Point | null>(null);
 
   useEffect(() => {
+    if (hasCoordinates) return;
     let current = true;
-    setPoint(null);
+    setFound(null);
     geocode(query).then((p) => {
-      if (current) setPoint(p);
+      if (current) setFound(p);
     });
     return () => {
       current = false;
     };
-  }, [query]);
+  }, [query, hasCoordinates]);
+
+  const point = hasCoordinates ? { lat, lon } : found;
 
   return (
     <Card variant="outlined" sx={{ borderRadius: 4 }}>

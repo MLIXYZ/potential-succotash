@@ -17,6 +17,7 @@ from app.services.citations import cited_sources, find_location, group_by_source
 from app.services.claude_service import check_config, generate_answer
 from app.services.rag_service import (
     RetrievalError,
+    building_coordinates,
     close_rag,
     init_rag,
     retrieve_documents,
@@ -99,7 +100,7 @@ async def chat(request: ChatRequest, user: str = Depends(current_user)):
 
     # Step 3: Send the answer with only the sources it cites
     response = {"answer": answer, "sources": cited_sources(answer, documents)}
-    location = find_location(question, answer, documents)
+    location = find_location(question, answer, documents, building_coordinates())
     if location:
         response["location"] = location
     return response

@@ -79,4 +79,19 @@ describe("Message", () => {
     expect(leaflet.map.setView).toHaveBeenCalledWith([37.7214, -122.4781], 17);
     expect(fetchMock).toHaveBeenCalledOnce();
   });
+
+  it("uses stored coordinates without looking the place up", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const message: ChatMessage = {
+      role: "assistant",
+      text: "It's here",
+      location: { name: "Burk Hall", lat: 37.7229, lon: -122.47961 },
+    };
+    render(<Message message={message} />);
+
+    expect(await screen.findByRole("region", { name: "Map of Burk Hall" })).toBeInTheDocument();
+    expect(leaflet.map.setView).toHaveBeenCalledWith([37.7229, -122.47961], 17);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

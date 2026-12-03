@@ -36,9 +36,19 @@ def test_cited_sources_only_returns_cited():
 
 def test_find_location_prefers_building_named_in_question():
     docs = group_by_source([chunk(MAP, "rows", BUS), chunk(MAP, "rows", BURK)])
-    loc = find_location("Where is Burk Hall?", "It's on the map [1].", docs)
+    coords = {"Burk Hall": (37.7229, -122.47961)}
+    loc = find_location("Where is Burk Hall?", "It's on the map [1].", docs, coords)
     assert loc["name"] == "Burk Hall"
     assert loc["mapQuery"].endswith(", San Francisco")
+    assert (loc["lat"], loc["lon"]) == (37.7229, -122.47961)
+
+
+def test_find_location_without_stored_coordinates_has_no_lat_lon():
+    unknown = {"name": "Modular Building K", "alias": None}
+    docs = group_by_source([chunk(MAP, "rows", unknown)])
+    loc = find_location("Where is Modular Building K?", "See [1].", docs, {"Burk Hall": (0, 0)})
+    assert loc["name"] == "Modular Building K"
+    assert "lat" not in loc and "lon" not in loc
 
 
 def test_find_location_matches_alias_as_whole_word():
