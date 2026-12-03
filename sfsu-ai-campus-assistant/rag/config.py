@@ -30,9 +30,9 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        database_url = os.environ.get("RAG_DATABASE_URL")
+        database_url = os.environ.get("DATABASE_URL")
         if not database_url:
-            raise RuntimeError("Set RAG_DATABASE_URL to the rag_app Postgres DSN")
+            raise RuntimeError("Set DATABASE_URL to the Postgres connection URL")
         return cls(
             database_url=database_url,
             db_schema=os.environ.get("RAG_DB_SCHEMA", cls.db_schema),
