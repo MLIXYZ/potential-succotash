@@ -26,7 +26,6 @@ def _iter_files(paths: list[str]):
 def main() -> None:
     parser = argparse.ArgumentParser(prog="rag")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("init-db", help="create pgvector extension + rag_ tables")
     sub.add_parser("check-db", help="verify connection, pgvector, schema and privileges")
     sub.add_parser("warmup", help="download/load the embedding model and embed a test string")
     ingest = sub.add_parser("ingest", help="ingest .txt/.md files or directories")
@@ -49,11 +48,6 @@ def main() -> None:
         if len(files) != 1:
             parser.error("--source/--title need exactly one file")
 
-    if args.cmd == "init-db":
-        RAG.init_db(Settings.from_env())
-        print("schema ready")
-        return
-
     if args.cmd == "check-db":
         settings = Settings.from_env()
         ok, warnings, problems = check_db(
@@ -65,7 +59,7 @@ def main() -> None:
             print(f"  WARN  {msg}")
         for msg in problems:
             print(f"  FAIL  {msg}")
-        print("DB ready" if not problems else "DB NOT ready (see rag/README.md)")
+        print("DB ready" if not problems else "DB NOT ready (see DEPLOYMENT.md)")
         sys.exit(1 if problems else 0)
 
     if args.cmd == "warmup":
