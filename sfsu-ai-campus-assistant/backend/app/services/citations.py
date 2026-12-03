@@ -90,7 +90,12 @@ def _match_score(question: str, building: dict) -> int:
     return sum(1 for w in words if re.search(rf"\b{w}\b", described))
 
 
-def find_location(question: str, answer: str, documents: list[dict]) -> dict | None:
+def find_location(
+    question: str,
+    answer: str,
+    documents: list[dict],
+    coordinates: dict[str, tuple[float, float]] | None = None,
+) -> dict | None:
     """A verified campus building to show on the map, or None.
 
     Only for questions about where something is, only for a building row from
@@ -108,4 +113,7 @@ def find_location(question: str, answer: str, documents: list[dict]) -> dict | N
     if not best or best[0] == 0:
         return None
     building = best[2]
-    return {"name": building["name"], "mapQuery": f"{building['name']}, {CAMPUS_MAP_SUFFIX}"}
+    location = {"name": building["name"], "mapQuery": f"{building['name']}, {CAMPUS_MAP_SUFFIX}"}
+    if coordinates and building["name"] in coordinates:
+        location["lat"], location["lon"] = coordinates[building["name"]]
+    return location
