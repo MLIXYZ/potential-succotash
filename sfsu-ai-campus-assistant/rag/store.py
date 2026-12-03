@@ -4,56 +4,77 @@ import json
 import re
 from dataclasses import dataclass, field
 from functools import cached_property
-from pathlib import Path
 from typing import Any
 
 import numpy as np
-import psycopg
-from pgvector.psycopg import register_vector
-from psycopg.types.json import Jsonb
-from psycopg_pool import ConnectionPool
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import (
+    BigInteger,
+    Column,
+    DateTime,
+    Engine,
+    ForeignKey,
+    Integer,
+    MetaData,
+    Table,
+    Text,
+    bindparam,
+    column,
+    create_engine,
+    delete,
+    exc,
+    func,
+    inspect,
+    literal_column,
+    select,
+    table,
+    update,
+)
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, insert
+from sqlalchemy.engine import make_url
 
-SCHEMA_FILE = Path(__file__).parent / "sql" / "setup.sql"
+_metadata = MetaData()
 
+documents = Table(
+    "rag_documents",
+    _metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("source", Text, nullable=False, unique=True),
+    Column("metadata", JSONB, nullable=False),
+    Column("content_hash", Text),
+    Column("embed_model", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True)),
+    Column("updated_at", DateTime(timezone=True)),
+)
 
-def _conn_kwargs(schema: str) -> dict[str, str]:
-    if not re.fullmatch(r"[a-z_][a-z0-9_]*", schema):
-        raise ValueError(f"invalid RAG_DB_SCHEMA: {schema!r}")
-    return {"options": f"-c search_path={schema},public"}
+chunks = Table(
+    "rag_chunks",
+    _metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("document_id", BigInteger, ForeignKey("rag_documents.id"), nullable=False),
+    Column("chunk_index", Integer, nullable=False),
+    Column("content", Text, nullable=False),
+    Column("content_tsv", TSVECTOR),
+    Column("embedding", Vector()),
+)
 
+_pg_extension = table("pg_extension", column("extname"), column("extversion"))
+_pg_attribute = table("pg_attribute", column("attrelid"), column("attname"), column("atttypmod"))
 
 _RRF_K = 60
+_ENGLISH = literal_column("'english'::regconfig")
 
-_HYBRID_SEARCH_SQL = """
-WITH semantic AS (
-    SELECT id, row_number() OVER (ORDER BY embedding <=> %(q)s) AS rank
-    FROM rag_chunks
-    WHERE embedding IS NOT NULL
-    ORDER BY embedding <=> %(q)s
-    LIMIT %(pool)s
-),
-keyword AS (
-    SELECT c.id, row_number() OVER (ORDER BY ts_rank_cd(c.content_tsv, tq) DESC) AS rank
-    FROM rag_chunks c, websearch_to_tsquery('english', %(text)s) tq
-    WHERE c.content_tsv @@ tq
-    ORDER BY ts_rank_cd(c.content_tsv, tq) DESC
-    LIMIT %(pool)s
-),
-fused AS (
-    SELECT coalesce(s.id, k.id) AS id,
-           coalesce(1.0 / (%(rrf_k)s + s.rank), 0)
-         + coalesce(1.0 / (%(rrf_k)s + k.rank), 0) AS rrf
-    FROM semantic s
-    FULL OUTER JOIN keyword k ON k.id = s.id
-)
-SELECT c.content, d.source, c.chunk_index,
-       coalesce(1 - (c.embedding <=> %(q)s), 0) AS score, d.metadata
-FROM fused f
-JOIN rag_chunks c ON c.id = f.id
-JOIN rag_documents d ON d.id = c.document_id
-ORDER BY f.rrf DESC
-LIMIT %(k)s
-"""
+
+def _engine(
+    dsn: str, schema: str, pool_size: int = 4, connect_timeout: int | None = None
+) -> Engine:
+    if not re.fullmatch(r"[a-z_][a-z0-9_]*", schema):
+        raise ValueError(f"invalid RAG_DB_SCHEMA: {schema!r}")
+    connect_args: dict[str, Any] = {"options": f"-c search_path={schema},public"}
+    if connect_timeout:
+        connect_args["connect_timeout"] = connect_timeout
+    url = make_url(dsn).set(drivername="postgresql+psycopg")
+    return create_engine(url, pool_size=pool_size, pool_pre_ping=True, connect_args=connect_args)
 
 
 def _parse_row(content: str) -> dict[str, Any] | None:
@@ -103,20 +124,7 @@ class Chunk:
         return render_text(self.content)
 
 
-def init_schema(dsn: str, dim: int, schema: str = "rag") -> None:
-    sql = SCHEMA_FILE.read_text(encoding="utf-8")
-    if dim != 1024:
-        sql = sql.replace("vector(1024)", f"vector({int(dim)})")
-    with psycopg.connect(dsn, **_conn_kwargs(schema)) as conn:
-        conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
-        conn.execute(sql)
-
-
-_REQUIRED_COLUMNS = {
-    "rag_documents": {"id", "source", "metadata", "content_hash", "embed_model",
-                      "created_at", "updated_at"},
-    "rag_chunks": {"id", "document_id", "chunk_index", "content", "content_tsv", "embedding"},
-}
+_REQUIRED_COLUMNS = {t.name: {c.name for c in t.columns} for t in (documents, chunks)}
 _REQUIRED_PRIVILEGES = {
     "rag_documents": ("SELECT", "INSERT", "UPDATE", "DELETE"),
     "rag_chunks": ("SELECT", "INSERT", "UPDATE", "DELETE"),
@@ -127,109 +135,150 @@ def check_db(dsn: str, dim: int, schema: str = "rag") -> tuple[list[str], list[s
     ok: list[str] = []
     warnings: list[str] = []
     problems: list[str] = []
+    engine = _engine(dsn, schema, pool_size=1, connect_timeout=5)
     try:
-        conn = psycopg.connect(dsn, connect_timeout=5, **_conn_kwargs(schema))
-    except psycopg.OperationalError as exc:
-        return ok, warnings, [f"cannot connect with RAG_DATABASE_URL: {str(exc).strip()}"]
+        conn = engine.connect()
+    except exc.OperationalError as err:
+        engine.dispose()
+        return ok, warnings, [f"cannot connect with DATABASE_URL: {str(err.orig).strip()}"]
+
+    def scalar(fn):
+        return conn.execute(select(fn)).scalar()
 
     with conn:
-        user = conn.execute("SELECT current_user, current_database()").fetchone()
-        ok.append(f"connected as {user[0]} to {user[1]}")
+        user, database = conn.execute(select(func.current_user(), func.current_database())).one()
+        ok.append(f"connected as {user} to {database}")
+        inspector = inspect(conn)
 
-        if not conn.execute(
-            "SELECT 1 FROM pg_namespace WHERE nspname = %s", (schema,)
-        ).fetchone():
-            problems.append(
-                f"schema {schema!r} does not exist: run rag/sql/roles.sql as superuser"
-            )
+        if schema not in inspector.get_schema_names():
+            problems.append(f"schema {schema!r} does not exist")
             return ok, warnings, problems
-        if not conn.execute("SELECT has_schema_privilege(%s, 'USAGE')", (schema,)).fetchone()[0]:
-            problems.append(f"{user[0]} lacks USAGE on schema {schema}")
+        if not scalar(func.has_schema_privilege(schema, "USAGE")):
+            problems.append(f"{user} lacks USAGE on schema {schema}")
             return ok, warnings, problems
         ok.append(f"schema {schema}")
 
-        strays = [t for t in _REQUIRED_COLUMNS
-                  if conn.execute("SELECT to_regclass(%s)", (f"public.{t}",)).fetchone()[0]]
+        strays = [t for t in _REQUIRED_COLUMNS if inspector.has_table(t, schema="public")]
         if strays and schema != "public":
             problems.append(f"stray tables in public: {', '.join(strays)} (drop them; "
                             f"they belong in {schema})")
 
-        ext = conn.execute(
-            "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
-        ).fetchone()
-        if not ext:
-            problems.append("pgvector not enabled: as superuser run CREATE EXTENSION vector;")
+        version_str = conn.execute(
+            select(_pg_extension.c.extversion).where(_pg_extension.c.extname == "vector")
+        ).scalar()
+        if not version_str:
+            problems.append("pgvector extension not enabled in this database")
             return ok, warnings, problems
-        version = tuple(int(p) for p in ext[0].split(".")[:2] if p.isdigit())
+        version = tuple(int(p) for p in version_str.split(".")[:2] if p.isdigit())
         if version < (0, 5):
-            problems.append(f"pgvector {ext[0]} is too old (need >= 0.5.0 for HNSW)")
+            problems.append(f"pgvector {version_str} is too old (need >= 0.5.0 for HNSW)")
         else:
-            ok.append(f"pgvector {ext[0]}")
+            ok.append(f"pgvector {version_str}")
 
-        for table, required in _REQUIRED_COLUMNS.items():
-            qualified = f"{schema}.{table}"
-            cols = {r[0] for r in conn.execute(
-                "SELECT column_name FROM information_schema.columns"
-                " WHERE table_schema = %s AND table_name = %s", (schema, table)
-            )}
-            if not cols:
-                problems.append(f"table {qualified} missing: run `python -m rag init-db` "
-                                "(as rag_app)")
+        for name, required in _REQUIRED_COLUMNS.items():
+            qualified = f"{schema}.{name}"
+            if not inspector.has_table(name, schema=schema):
+                problems.append(f"table {qualified} missing")
                 continue
+            cols = {c["name"] for c in inspector.get_columns(name, schema=schema)}
             if missing := required - cols:
-                problems.append(f"{qualified} lacks columns {sorted(missing)}: "
-                                "old schema, run reset.sql then init-db")
-            denied = [p for p in _REQUIRED_PRIVILEGES[table] if not conn.execute(
-                "SELECT has_table_privilege(%s, %s)", (qualified, p)).fetchone()[0]]
+                problems.append(f"{qualified} lacks columns {sorted(missing)} (old schema)")
+            denied = [p for p in _REQUIRED_PRIVILEGES[name]
+                      if not scalar(func.has_table_privilege(qualified, p))]
             if denied:
-                problems.append(f"{user[0]} lacks {', '.join(denied)} on {qualified}")
+                problems.append(f"{user} lacks {', '.join(denied)} on {qualified}")
             if not missing and not denied:
                 ok.append(f"{qualified} schema + privileges")
 
         for seq in ("rag_documents_id_seq", "rag_chunks_id_seq"):
             qualified = f"{schema}.{seq}"
-            row = conn.execute("SELECT to_regclass(%s)", (qualified,)).fetchone()
-            if row[0] and not conn.execute(
-                    "SELECT has_sequence_privilege(%s, 'USAGE')", (qualified,)).fetchone()[0]:
-                problems.append(f"{user[0]} lacks USAGE on sequence {qualified}")
+            if scalar(func.to_regclass(qualified)) and not scalar(
+                func.has_sequence_privilege(qualified, "USAGE")
+            ):
+                problems.append(f"{user} lacks USAGE on sequence {qualified}")
 
         typmod = conn.execute(
-            "SELECT atttypmod FROM pg_attribute"
-            " WHERE attrelid = to_regclass(%s) AND attname = 'embedding'",
-            (f"{schema}.rag_chunks",),
-        ).fetchone()
-        if typmod and typmod[0] != dim:
-            problems.append(f"rag_chunks.embedding is vector({typmod[0]}) but RAG_EMBED_DIM={dim}")
+            select(_pg_attribute.c.atttypmod).where(
+                _pg_attribute.c.attrelid == func.to_regclass(f"{schema}.rag_chunks"),
+                _pg_attribute.c.attname == "embedding",
+            )
+        ).scalar()
+        if typmod is not None and typmod != dim:
+            problems.append(f"rag_chunks.embedding is vector({typmod}) but RAG_EMBED_DIM={dim}")
 
         if not problems:
-            docs, chunks, missing_vecs = conn.execute(
-                "SELECT (SELECT count(*) FROM rag_documents), (SELECT count(*) FROM rag_chunks),"
-                " (SELECT count(*) FROM rag_chunks WHERE embedding IS NULL)"
-            ).fetchone()
-            ok.append(f"{docs} documents, {chunks} chunks loaded")
-            if missing_vecs:
-                warnings.append(f"{missing_vecs} of {chunks} chunks have no embedding (keyword "
+            n_docs, n_chunks, n_missing = conn.execute(select(
+                select(func.count()).select_from(documents).scalar_subquery(),
+                select(func.count()).select_from(chunks).scalar_subquery(),
+                select(func.count()).select_from(chunks)
+                .where(chunks.c.embedding.is_(None)).scalar_subquery(),
+            )).one()
+            ok.append(f"{n_docs} documents, {n_chunks} chunks loaded")
+            if n_missing:
+                warnings.append(f"{n_missing} of {n_chunks} chunks have no embedding (keyword "
                                 "search only): run `python -m rag embed-missing`")
+    engine.dispose()
     return ok, warnings, problems
 
 
-class Store:
-    def __init__(self, dsn: str, schema: str = "rag", min_size: int = 1, max_size: int = 4) -> None:
-        self._pool = ConnectionPool(
-            dsn,
-            min_size=min_size,
-            max_size=max_size,
-            kwargs=_conn_kwargs(schema),
-            configure=register_vector,
-            open=True,
+def _hybrid_search(query_vec: np.ndarray, query_text: str, k: int):
+    pool = max(k * 4, 20)
+    distance = chunks.c.embedding.cosine_distance(query_vec)
+    tsquery = func.websearch_to_tsquery(_ENGLISH, query_text)
+    keyword_rank = func.ts_rank_cd(chunks.c.content_tsv, tsquery)
+
+    semantic = (
+        select(chunks.c.id, func.row_number().over(order_by=distance).label("rank"))
+        .where(chunks.c.embedding.is_not(None))
+        .order_by(distance)
+        .limit(pool)
+        .cte("semantic")
+    )
+    keyword = (
+        select(chunks.c.id, func.row_number().over(order_by=keyword_rank.desc()).label("rank"))
+        .where(chunks.c.content_tsv.op("@@")(tsquery))
+        .order_by(keyword_rank.desc())
+        .limit(pool)
+        .cte("keyword")
+    )
+    fused = (
+        select(
+            func.coalesce(semantic.c.id, keyword.c.id).label("id"),
+            (
+                func.coalesce(1.0 / (_RRF_K + semantic.c.rank), 0)
+                + func.coalesce(1.0 / (_RRF_K + keyword.c.rank), 0)
+            ).label("rrf"),
         )
+        .select_from(semantic.join(keyword, keyword.c.id == semantic.c.id, full=True))
+        .cte("fused")
+    )
+    return (
+        select(
+            chunks.c.content,
+            documents.c.source,
+            chunks.c.chunk_index,
+            func.coalesce(1 - distance, 0).label("score"),
+            documents.c.metadata,
+        )
+        .select_from(
+            fused.join(chunks, chunks.c.id == fused.c.id)
+            .join(documents, documents.c.id == chunks.c.document_id)
+        )
+        .order_by(fused.c.rrf.desc())
+        .limit(k)
+    )
+
+
+class Store:
+    def __init__(self, dsn: str, schema: str = "rag", max_size: int = 4) -> None:
+        self._engine = _engine(dsn, schema, pool_size=max_size)
 
     def get_fingerprint(self, source: str) -> tuple[str | None, str] | None:
-        with self._pool.connection() as conn:
+        with self._engine.connect() as conn:
             row = conn.execute(
-                "SELECT content_hash, embed_model FROM rag_documents WHERE source = %s",
-                (source,),
-            ).fetchone()
+                select(documents.c.content_hash, documents.c.embed_model)
+                .where(documents.c.source == source)
+            ).first()
         return (row[0], row[1]) if row else None
 
     def upsert_document(
@@ -238,73 +287,71 @@ class Store:
         metadata: dict[str, Any],
         content_hash: str,
         embed_model: str,
-        chunks: list[str],
+        texts: list[str],
         embeddings: list[np.ndarray],
     ) -> int:
-        with self._pool.connection() as conn, conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO rag_documents (source, metadata, content_hash, embed_model)
-                VALUES (%s, %s, %s, %s)
-                ON CONFLICT (source) DO UPDATE
-                    SET metadata     = EXCLUDED.metadata,
-                        content_hash = EXCLUDED.content_hash,
-                        embed_model  = EXCLUDED.embed_model,
-                        updated_at   = now()
-                RETURNING id
-                """,
-                (source, Jsonb(metadata), content_hash, embed_model),
-            )
-            doc_id = cur.fetchone()[0]
-            cur.execute("DELETE FROM rag_chunks WHERE document_id = %s", (doc_id,))
-            cur.executemany(
-                "INSERT INTO rag_chunks (document_id, chunk_index, content, embedding)"
-                " VALUES (%s, %s, %s, %s)",
-                [(doc_id, i, c, e) for i, (c, e) in enumerate(zip(chunks, embeddings))],
-            )
-        return len(chunks)
+        stmt = insert(documents).values(
+            source=source, metadata=metadata, content_hash=content_hash, embed_model=embed_model
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[documents.c.source],
+            set_={
+                "metadata": stmt.excluded.metadata,
+                "content_hash": stmt.excluded.content_hash,
+                "embed_model": stmt.excluded.embed_model,
+                "updated_at": func.now(),
+            },
+        ).returning(documents.c.id)
+        with self._engine.begin() as conn:
+            doc_id = conn.execute(stmt).scalar_one()
+            conn.execute(delete(chunks).where(chunks.c.document_id == doc_id))
+            if texts:
+                conn.execute(insert(chunks), [
+                    {"document_id": doc_id, "chunk_index": i, "content": c, "embedding": e}
+                    for i, (c, e) in enumerate(zip(texts, embeddings))
+                ])
+        return len(texts)
 
     def count_missing(self) -> int:
-        with self._pool.connection() as conn:
+        with self._engine.connect() as conn:
             return conn.execute(
-                "SELECT count(*) FROM rag_chunks WHERE embedding IS NULL"
-            ).fetchone()[0]
+                select(func.count()).select_from(chunks).where(chunks.c.embedding.is_(None))
+            ).scalar_one()
 
     def fetch_missing(self, limit: int) -> list[tuple[int, str]]:
-        with self._pool.connection() as conn:
-            return conn.execute(
-                "SELECT id, content FROM rag_chunks WHERE embedding IS NULL ORDER BY id LIMIT %s",
-                (limit,),
-            ).fetchall()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                select(chunks.c.id, chunks.c.content)
+                .where(chunks.c.embedding.is_(None))
+                .order_by(chunks.c.id)
+                .limit(limit)
+            ).all()
+        return [(r[0], r[1]) for r in rows]
 
     def set_embeddings(self, rows: list[tuple[int, np.ndarray]]) -> None:
-        with self._pool.connection() as conn, conn.cursor() as cur:
-            cur.executemany(
-                "UPDATE rag_chunks SET embedding = %s WHERE id = %s",
-                [(vec, chunk_id) for chunk_id, vec in rows],
-            )
+        if not rows:
+            return
+        stmt = (
+            update(chunks)
+            .where(chunks.c.id == bindparam("chunk_id"))
+            .values(embedding=bindparam("vec"))
+        )
+        with self._engine.begin() as conn:
+            conn.execute(stmt, [{"chunk_id": cid, "vec": vec} for cid, vec in rows])
 
     def delete_document(self, source: str) -> bool:
-        with self._pool.connection() as conn:
-            cur = conn.execute("DELETE FROM rag_documents WHERE source = %s", (source,))
-            return cur.rowcount > 0
+        with self._engine.begin() as conn:
+            result = conn.execute(delete(documents).where(documents.c.source == source))
+        return result.rowcount > 0
 
     def search(self, query_vec: np.ndarray, query_text: str, k: int) -> list[Chunk]:
-        with self._pool.connection() as conn:
-            rows = conn.execute(
-                _HYBRID_SEARCH_SQL,
-                {"q": query_vec, "text": query_text, "k": k,
-                 "pool": max(k * 4, 20), "rrf_k": _RRF_K},
-            ).fetchall()
+        with self._engine.connect() as conn:
+            rows = conn.execute(_hybrid_search(query_vec, query_text, k)).all()
         return [
-            Chunk(content=r[0], source=r[1], chunk_index=r[2], score=float(r[3]), metadata=r[4])
+            Chunk(content=r[0], source=r[1], chunk_index=r[2], score=float(r[3]),
+                  metadata=r[4] or {})
             for r in rows
         ]
 
-    def ping(self) -> None:
-        """Raise if the database can't be reached (used by the readiness check)."""
-        with self._pool.connection(timeout=5) as conn:
-            conn.execute("SELECT 1")
-
     def close(self) -> None:
-        self._pool.close()
+        self._engine.dispose()
