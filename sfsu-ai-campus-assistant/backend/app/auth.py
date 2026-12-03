@@ -10,7 +10,7 @@ There is no public signup: accounts are created by the team with
 
 Storage follows the same convention as the RAG service: USE_MOCK_AUTH=true
 (the default) keeps users in memory so the app runs with no database, and
-USE_MOCK_AUTH=false stores them in Postgres (see sql/auth.sql).
+USE_MOCK_AUTH=false stores them in Postgres.
 """
 
 import asyncio
@@ -22,10 +22,12 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 import bcrypt
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
+import httpx
+import sqlalchemy as sa
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
 from pydantic import BaseModel, EmailStr, Field
-
-from app.ratelimit import login_limiter
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import IntegrityError
 
 SESSION_COOKIE = "session"
 SESSION_TTL = timedelta(days=7)
@@ -47,6 +49,24 @@ class EmailTaken(Exception):
 class Credentials(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
+    turnstile_token: str | None = Field(default=None, max_length=2048)
+
+
+TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+
+
+async def _check_turnstile(token: str | None) -> None:
+    secret = os.getenv("TURNSTILE_SECRET_KEY")
+    if not secret:
+        return
+    if token:
+        async with httpx.AsyncClient(timeout=10) as client:
+            res = await client.post(
+                TURNSTILE_VERIFY_URL, data={"secret": secret, "response": token}
+            )
+        if res.json().get("success"):
+            return
+    raise HTTPException(status_code=403, detail="Verification failed. Please try again.")
 
 
 def _normalize_email(email: str) -> str:
@@ -80,6 +100,25 @@ def _digest(token: str) -> str:
 # ---------------------------------------------------------------------------
 # Storage
 # ---------------------------------------------------------------------------
+
+_metadata = sa.MetaData()
+
+users = sa.Table(
+    "users",
+    _metadata,
+    sa.Column("id", sa.BigInteger, primary_key=True),
+    sa.Column("email", sa.Text, nullable=False, unique=True),
+    sa.Column("password_hash", sa.Text, nullable=False),
+    sa.Column("created_at", sa.DateTime(timezone=True)),
+)
+
+sessions = sa.Table(
+    "sessions",
+    _metadata,
+    sa.Column("token_hash", sa.Text, primary_key=True),
+    sa.Column("user_id", sa.BigInteger, sa.ForeignKey("users.id"), nullable=False),
+    sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+)
 
 
 class MemoryStore:
@@ -134,137 +173,83 @@ class MemoryStore:
         with self._lock:
             self._sessions.pop(digest, None)
 
-    def ping(self) -> None:
-        pass
-
     def close(self) -> None:
         pass
-
-
-# Keep in sync with sql/auth.sql (which also sets up the grants for a locked-down role).
-# password_hash holds a bcrypt hash. The plain password is never stored anywhere.
-_DDL = """
-CREATE SCHEMA IF NOT EXISTS {schema};
-CREATE TABLE IF NOT EXISTS {schema}.users (
-    id            bigserial PRIMARY KEY,
-    email         text        NOT NULL UNIQUE,
-    password_hash text        NOT NULL,
-    created_at    timestamptz NOT NULL DEFAULT now()
-);
-CREATE TABLE IF NOT EXISTS {schema}.sessions (
-    token_hash text PRIMARY KEY,
-    user_id    bigint      NOT NULL REFERENCES {schema}.users (id) ON DELETE CASCADE,
-    expires_at timestamptz NOT NULL
-);
-CREATE INDEX IF NOT EXISTS sessions_expires_at_idx ON {schema}.sessions (expires_at);
-"""
 
 
 class PostgresStore:
-    """Users and sessions in Postgres (schema "auth" by default).
+    """Users and sessions in Postgres (schema "public" by default).
 
     The users table stores each account's email and bcrypt password hash."""
 
-    def __init__(self, dsn: str, schema: str = "auth") -> None:
-        import psycopg_pool
-
+    def __init__(self, dsn: str, schema: str = "public") -> None:
         if not re.fullmatch(r"[a-z_][a-z0-9_]*", schema):
             raise ValueError(f"invalid AUTH_DB_SCHEMA: {schema!r}")
-        self._pool = psycopg_pool.ConnectionPool(
-            dsn,
-            min_size=1,
-            max_size=4,
-            kwargs={"options": f"-c search_path={schema}"},
-            open=True,
+        self._engine = sa.create_engine(
+            make_url(dsn).set(drivername="postgresql+psycopg"),
+            pool_size=4,
+            pool_pre_ping=True,
+            connect_args={"options": f"-c search_path={schema}"},
         )
-        self._ensure_tables(schema)
-
-    def _ensure_tables(self, schema: str) -> None:
-        """Create the tables on first start. Does nothing if they already exist,
-        which also means a locked-down role that can't create tables works fine
-        once a superuser has run sql/auth.sql."""
-        import psycopg.errors
-
-        with self._pool.connection() as conn:
-            present = conn.execute(
-                "SELECT to_regclass(%s) IS NOT NULL AND to_regclass(%s) IS NOT NULL",
-                (f"{schema}.users", f"{schema}.sessions"),
-            ).fetchone()[0]
-            if present:
-                return
-            try:
-                # Schema name is validated against a strict pattern in __init__.
-                conn.execute(_DDL.format(schema=schema))
-            except psycopg.errors.InsufficientPrivilege:
-                raise RuntimeError(
-                    f"The auth tables are missing in schema {schema!r} and this database "
-                    "role cannot create them. Run backend/sql/auth.sql as a superuser."
-                ) from None
 
     def create_user(self, email: str, password_hash: str) -> int:
-        import psycopg.errors
-
         try:
-            with self._pool.connection() as conn:
-                row = conn.execute(
-                    "INSERT INTO users (email, password_hash) VALUES (%s, %s) RETURNING id",
-                    (email, password_hash),
-                ).fetchone()
-        except psycopg.errors.UniqueViolation:
+            with self._engine.begin() as conn:
+                return conn.execute(
+                    sa.insert(users)
+                    .values(email=email, password_hash=password_hash)
+                    .returning(users.c.id)
+                ).scalar_one()
+        except IntegrityError:
             raise EmailTaken from None
-        return row[0]
 
     def get_user(self, email: str) -> tuple[int, str] | None:
-        with self._pool.connection() as conn:
+        with self._engine.connect() as conn:
             row = conn.execute(
-                "SELECT id, password_hash FROM users WHERE email = %s", (email,)
-            ).fetchone()
+                sa.select(users.c.id, users.c.password_hash).where(users.c.email == email)
+            ).first()
         return (row[0], row[1]) if row else None
 
     def set_password(self, email: str, password_hash: str) -> bool:
-        with self._pool.connection() as conn:
-            row = conn.execute(
-                "UPDATE users SET password_hash = %s WHERE email = %s RETURNING id",
-                (password_hash, email),
-            ).fetchone()
-            if row is None:
+        with self._engine.begin() as conn:
+            user_id = conn.execute(
+                sa.update(users)
+                .where(users.c.email == email)
+                .values(password_hash=password_hash)
+                .returning(users.c.id)
+            ).scalar()
+            if user_id is None:
                 return False
             # A password change signs that account out everywhere.
-            conn.execute("DELETE FROM sessions WHERE user_id = %s", (row[0],))
+            conn.execute(sa.delete(sessions).where(sessions.c.user_id == user_id))
             return True
 
     def list_users(self) -> list[str]:
-        with self._pool.connection() as conn:
-            return [r[0] for r in conn.execute("SELECT email FROM users ORDER BY id")]
+        with self._engine.connect() as conn:
+            return list(conn.execute(sa.select(users.c.email).order_by(users.c.id)).scalars())
 
     def create_session(self, user_id: int, digest: str, expires: datetime) -> None:
-        with self._pool.connection() as conn:
+        with self._engine.begin() as conn:
             # Housekeeping on write keeps the table small without a background job.
-            conn.execute("DELETE FROM sessions WHERE expires_at <= now()")
+            conn.execute(sa.delete(sessions).where(sessions.c.expires_at <= sa.func.now()))
             conn.execute(
-                "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (%s, %s, %s)",
-                (digest, user_id, expires),
+                sa.insert(sessions).values(token_hash=digest, user_id=user_id, expires_at=expires)
             )
 
     def email_for_session(self, digest: str) -> str | None:
-        with self._pool.connection() as conn:
-            row = conn.execute(
-                "SELECT u.email FROM sessions s JOIN users u ON u.id = s.user_id"
-                " WHERE s.token_hash = %s AND s.expires_at > now()",
-                (digest,),
-            ).fetchone()
-        return row[0] if row else None
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.select(users.c.email)
+                .join(sessions, sessions.c.user_id == users.c.id)
+                .where(sessions.c.token_hash == digest, sessions.c.expires_at > sa.func.now())
+            ).scalar()
 
     def delete_session(self, digest: str) -> None:
-        with self._pool.connection() as conn:
-            conn.execute("DELETE FROM sessions WHERE token_hash = %s", (digest,))
-
-    def ping(self) -> None:
-        with self._pool.connection(timeout=5) as conn:
-            conn.execute("SELECT 1")
+        with self._engine.begin() as conn:
+            conn.execute(sa.delete(sessions).where(sessions.c.token_hash == digest))
 
     def close(self) -> None:
-        self._pool.close()
+        self._engine.dispose()
 
 
 _store: MemoryStore | PostgresStore | None = None
@@ -286,10 +271,10 @@ def init_auth() -> None:
         if dev_email and dev_password:
             create_account(dev_email, dev_password)
         return
-    dsn = os.environ.get("AUTH_DATABASE_URL")
+    dsn = os.environ.get("DATABASE_URL")
     if not dsn:
-        raise RuntimeError("Set AUTH_DATABASE_URL, or USE_MOCK_AUTH=true for in-memory auth")
-    _store = PostgresStore(dsn, os.getenv("AUTH_DB_SCHEMA", "auth"))
+        raise RuntimeError("Set DATABASE_URL, or USE_MOCK_AUTH=true for in-memory auth")
+    _store = PostgresStore(dsn, os.getenv("AUTH_DB_SCHEMA", "public"))
 
 
 def close_auth() -> None:
@@ -324,17 +309,6 @@ def change_password(email: str, password: str) -> bool:
 
 def list_accounts() -> list[str]:
     return _get_store().list_users()
-
-
-def auth_ready() -> bool:
-    """True when the session store can be reached (used by /api/ready)."""
-    if _store is None:
-        return False
-    try:
-        _store.ping()
-    except Exception:
-        return False
-    return True
 
 
 def _get_store() -> MemoryStore | PostgresStore:
@@ -381,12 +355,10 @@ async def current_user(session: str | None = Cookie(default=None)) -> str:
 
 
 @router.post("/login")
-async def login(creds: Credentials, request: Request, response: Response):
+async def login(creds: Credentials, response: Response):
+    # Checked before bcrypt runs, so scripted guesses can't also tie up the CPU.
+    await _check_turnstile(creds.turnstile_token)
     email = _normalize_email(creds.email)
-    # Checked before bcrypt runs, so a flood of guesses can't also tie up the CPU.
-    client_ip = request.client.host if request.client else "unknown"
-    login_limiter.hit(f"ip:{client_ip}")
-    login_limiter.hit(f"email:{email}")
     user = await asyncio.to_thread(_get_store().get_user, email)
     # Always run one bcrypt comparison, even for unknown emails (see _DUMMY_HASH).
     stored_hash = user[1] if user else _DUMMY_HASH

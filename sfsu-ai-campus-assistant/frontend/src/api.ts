@@ -25,11 +25,10 @@ export async function sendMessage(message: string, signal?: AbortSignal): Promis
   }
 
   if (!res.ok) {
-    // 401: session missing/expired (chat requires sign-in), 429: rate limited,
+    // 401: session missing/expired (chat requires sign-in),
     // 502: retrieval or Claude failed, 422: bad input.
     const messages: Record<number, string> = {
       401: "Your session has expired. Please sign in again.",
-      429: "You're sending questions too quickly. Please wait a minute and try again.",
       502: "The assistant is temporarily unavailable. Please try again in a moment.",
     };
     throw new ChatError(
@@ -101,11 +100,11 @@ export async function login(creds: AuthCredentials): Promise<User> {
   }
   const res = await postCredentials("login", creds);
   if (!res.ok) {
-    throw new AuthError(
-      res.status === 401
-        ? "Incorrect email or password."
-        : "Couldn't sign you in. Please try again.",
-    );
+    const messages: Record<number, string> = {
+      401: "Incorrect email or password.",
+      403: "Couldn't verify you're human. Please complete the check and try again.",
+    };
+    throw new AuthError(messages[res.status] ?? "Couldn't sign you in. Please try again.");
   }
   return readUser(res);
 }
