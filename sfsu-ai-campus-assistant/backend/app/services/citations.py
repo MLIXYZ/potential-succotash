@@ -70,14 +70,15 @@ def cited_sources(answer: str, documents: list[dict]) -> list[dict]:
     ]
 
 
-def _match_score(question: str, building: dict) -> int:
+def _match_score(question: str, building: dict, answer: str = "") -> int:
     """How strongly the question points at this building: 0 for not at all.
 
     A name or abbreviation in the question is the strongest match. Otherwise
     count the question's words found in the building's description, so "Where
     is the planetarium?" matches Thornton Hall ("...containing the Planetarium").
-    The answer's text is never used: an answer like "the sources only list the
-    Student Services Building" must not put that building on the map."""
+    The answer's text never selects a building by itself: an answer like "the
+    sources only list the Student Services Building" must not put that building
+    on the map. It only confirms an alias typed in another case ("mwc")."""
     if building["name"].lower() in question.lower():
         return 100
     alias = building.get("alias")
@@ -85,6 +86,12 @@ def _match_score(question: str, building: dict) -> int:
     # so "bus" in a sentence doesn't select the Business building.
     if alias and re.search(rf"\b{re.escape(alias)}\b", question):
         return 100
+    if (
+        alias
+        and re.search(rf"\b{re.escape(alias)}\b", question, re.IGNORECASE)
+        and building["name"].lower() in answer.lower()
+    ):
+        return 90
     described = f"{building['name']} {building.get('fact') or ''}".lower()
     words = {w for w in re.findall(r"[a-z]{4,}", question.lower()) if w not in _STOPWORDS}
     return sum(1 for w in words if re.search(rf"\b{w}\b", described))
@@ -108,7 +115,7 @@ def find_location(
         for n in cited_numbers(answer, len(documents))
         for building in documents[n - 1]["buildings"]
     ]
-    scored = [(_match_score(question, b), i, b) for i, b in enumerate(candidates)]
+    scored = [(_match_score(question, b, answer), i, b) for i, b in enumerate(candidates)]
     best = max(scored, key=lambda s: (s[0], -s[1]), default=None)
     if not best or best[0] == 0:
         return None

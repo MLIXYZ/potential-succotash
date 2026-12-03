@@ -58,6 +58,15 @@ def test_find_location_matches_alias_as_whole_word():
     assert find_location("where do I catch the bus", "See [1].", docs) is None
 
 
+def test_find_location_matches_lowercase_alias_when_answer_names_building():
+    mwc = {"name": "Mashouf Wellness Center", "alias": "MWC"}
+    docs = [{"title": "Map", "source": "u", "content": "", "buildings": [mwc, BUS]}]
+    answer = "MWC is the Mashouf Wellness Center [1]."
+    assert find_location("where is mwc", answer, docs)["name"] == "Mashouf Wellness Center"
+    assert find_location("where is mwc", "I'm not sure [1].", docs) is None
+    assert find_location("where do I catch the bus", answer, docs) is None
+
+
 def test_find_location_needs_location_intent_and_a_citation():
     docs = group_by_source([chunk(MAP, "rows", BURK)])
     assert find_location("What is taught in Burk Hall?", "Education [1].", docs) is None
