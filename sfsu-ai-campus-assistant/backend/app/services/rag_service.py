@@ -46,20 +46,6 @@ def close_rag() -> None:
             _rag = None
 
 
-def rag_ready() -> bool:
-    """True when retrieval can answer: mock mode, or a loaded model plus a
-    reachable database."""
-    if _use_mock():
-        return True
-    if _rag is None:
-        return False
-    try:
-        _rag.store.ping()
-    except Exception:
-        return False
-    return True
-
-
 # Mock records mirror the shape of real ones, including the building row, so the
 # frontend's map card can be developed without the database.
 _MOCK_LIBRARY = {
