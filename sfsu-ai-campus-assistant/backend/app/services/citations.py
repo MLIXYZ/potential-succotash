@@ -18,7 +18,7 @@ _LOCATION_INTENT = re.compile(
     re.IGNORECASE,
 )
 
-CAMPUS_MAP_SUFFIX = "San Francisco State University, San Francisco, CA"
+CAMPUS_MAP_SUFFIX = "San Francisco"
 
 
 def group_by_source(chunks: list[dict]) -> list[dict]:
