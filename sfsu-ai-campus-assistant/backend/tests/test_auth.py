@@ -1,3 +1,5 @@
+import httpx
+
 from tests.conftest import TEST_EMAIL, TEST_PASSWORD
 
 
@@ -34,11 +36,19 @@ def test_no_public_signup_route(client):
     ).status_code in (404, 405)
 
 
-def test_login_rate_limit(client, monkeypatch):
-    monkeypatch.setenv("LOGIN_RATE_LIMIT", "3/300")
-    bad = {"email": TEST_EMAIL, "password": "wrong-password"}
-    for _ in range(3):
-        assert client.post("/api/auth/login", json=bad).status_code == 401
-    # Even the right password is refused while the limit is hit.
+def test_login_requires_turnstile_when_configured(client, monkeypatch):
+    monkeypatch.setenv("TURNSTILE_SECRET_KEY", "test-secret")
     good = {"email": TEST_EMAIL, "password": TEST_PASSWORD}
-    assert client.post("/api/auth/login", json=good).status_code == 429
+    assert client.post("/api/auth/login", json=good).status_code == 403
+
+
+def test_login_accepts_verified_turnstile_token(client, monkeypatch):
+    monkeypatch.setenv("TURNSTILE_SECRET_KEY", "test-secret")
+
+    async def fake_post(self, url, data):
+        assert data == {"secret": "test-secret", "response": "good-token"}
+        return httpx.Response(200, json={"success": True})
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    good = {"email": TEST_EMAIL, "password": TEST_PASSWORD, "turnstile_token": "good-token"}
+    assert client.post("/api/auth/login", json=good).status_code == 200

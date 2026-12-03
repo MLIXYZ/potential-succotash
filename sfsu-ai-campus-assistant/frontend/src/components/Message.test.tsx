@@ -1,7 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import Message from "./Message";
 import type { ChatMessage } from "../types";
+
+const leaflet = vi.hoisted(() => {
+  const layer = { addTo: vi.fn(), bindTooltip: vi.fn() };
+  layer.addTo.mockReturnValue(layer);
+  const map = { setView: vi.fn(), remove: vi.fn() };
+  map.setView.mockReturnValue(map);
+  return {
+    map,
+    L: {
+      map: vi.fn(() => map),
+      tileLayer: vi.fn(() => layer),
+      circleMarker: vi.fn(() => layer),
+    },
+  };
+});
+vi.mock("leaflet", () => ({ default: leaflet.L }));
 
 describe("Message", () => {
   it("renders a user bubble without sources", () => {
@@ -37,7 +53,15 @@ describe("Message", () => {
     expect(screen.queryByText("Sources")).not.toBeInTheDocument();
   });
 
-  it("shows a map card when a location is present", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("shows a map card when a location is present", async () => {
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify([{ lat: "37.7214", lon: "-122.4781" }])),
+    );
+    vi.stubGlobal("fetch", fetchMock);
     const message: ChatMessage = {
       role: "assistant",
       text: "It's here",
@@ -45,9 +69,14 @@ describe("Message", () => {
     };
     render(<Message message={message} />);
 
-    expect(screen.getByRole("link", { name: "Open in Google Maps" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Open in OpenStreetMap" })).toHaveAttribute(
       "href",
-      "https://www.google.com/maps/search/?api=1&query=J.%20Paul%20Leonard%20Library",
+      "https://www.openstreetmap.org/search?query=J.%20Paul%20Leonard%20Library",
     );
+    expect(
+      await screen.findByRole("region", { name: "Map of J. Paul Leonard Library" }),
+    ).toBeInTheDocument();
+    expect(leaflet.map.setView).toHaveBeenCalledWith([37.7214, -122.4781], 17);
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 });

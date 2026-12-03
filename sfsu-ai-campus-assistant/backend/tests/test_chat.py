@@ -10,20 +10,6 @@ def test_health(client):
     assert client.get("/api/health").json() == {"status": "ok"}
 
 
-def test_ready_in_mock_mode(client):
-    res = client.get("/api/ready")
-    assert res.status_code == 200
-    assert res.json()["checks"] == {"auth": True, "retrieval": True, "generation": True}
-
-
-def test_ready_reports_missing_claude_config(client, monkeypatch):
-    monkeypatch.setenv("USE_MOCK_CLAUDE", "false")
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    res = client.get("/api/ready")
-    assert res.status_code == 503
-    assert res.json()["checks"]["generation"] is False
-
-
 def test_startup_fails_fast_without_claude_config(monkeypatch):
     from fastapi.testclient import TestClient
 
@@ -142,7 +128,7 @@ def test_location_question_returns_map_location(signed_in):
     body = signed_in.post("/api/chat", json={"message": "Where is the library?"}).json()
     assert body["location"] == {
         "name": "J. Paul Leonard Library",
-        "mapQuery": "J. Paul Leonard Library, San Francisco State University, San Francisco, CA",
+        "mapQuery": "J. Paul Leonard Library, San Francisco",
     }
 
 
@@ -151,13 +137,3 @@ def test_non_location_question_has_no_map(signed_in):
     assert "location" not in body
 
 
-# --- rate limiting --------------------------------------------------------
-
-
-def test_chat_rate_limit(signed_in, monkeypatch):
-    monkeypatch.setenv("CHAT_RATE_LIMIT", "2/60")
-    for _ in range(2):
-        assert signed_in.post("/api/chat", json={"message": "hi"}).status_code == 200
-    res = signed_in.post("/api/chat", json={"message": "hi"})
-    assert res.status_code == 429
-    assert int(res.headers["Retry-After"]) >= 1

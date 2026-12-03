@@ -38,7 +38,7 @@ def test_find_location_prefers_building_named_in_question():
     docs = group_by_source([chunk(MAP, "rows", BUS), chunk(MAP, "rows", BURK)])
     loc = find_location("Where is Burk Hall?", "It's on the map [1].", docs)
     assert loc["name"] == "Burk Hall"
-    assert "San Francisco State University" in loc["mapQuery"]
+    assert loc["mapQuery"].endswith(", San Francisco")
 
 
 def test_find_location_matches_alias_as_whole_word():

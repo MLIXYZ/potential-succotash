@@ -15,8 +15,7 @@ os.environ.update(
         "AUTH_DEV_EMAIL": TEST_EMAIL,
         "AUTH_DEV_PASSWORD": TEST_PASSWORD,
         "AUTH_BCRYPT_ROUNDS": "4",  # fast hashing for tests
-        "LOGIN_RATE_LIMIT": "100/60",
-        "CHAT_RATE_LIMIT": "100/60",
+        "TURNSTILE_SECRET_KEY": "",
     }
 )
 
@@ -24,16 +23,6 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import app  # noqa: E402
-from app.ratelimit import chat_limiter, login_limiter  # noqa: E402
-
-
-@pytest.fixture(autouse=True)
-def _reset_limits():
-    login_limiter.reset()
-    chat_limiter.reset()
-    yield
-    login_limiter.reset()
-    chat_limiter.reset()
 
 
 @pytest.fixture

@@ -38,15 +38,12 @@ describe("sendMessage", () => {
     expect(err.message).toMatch(/temporarily unavailable/);
   });
 
-  it.each([
-    [401, /sign in again/],
-    [429, /too quickly/],
-  ])("maps a %i to its own message", async (status, expected) => {
-    mockFetch(async () => new Response("", { status }));
+  it("maps a 401 to the sign-in-again message", async () => {
+    mockFetch(async () => new Response("", { status: 401 }));
 
     const err = await rejection(sendMessage("q"));
     expect(err).toBeInstanceOf(ChatError);
-    expect(err.message).toMatch(expected);
+    expect(err.message).toMatch(/sign in again/);
   });
 
   it("maps other errors to a generic message", async () => {
