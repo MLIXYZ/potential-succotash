@@ -37,4 +37,5 @@ export interface User {
 export interface AuthCredentials {
   email: string;
   password: string;
+  turnstile_token?: string;
 }
