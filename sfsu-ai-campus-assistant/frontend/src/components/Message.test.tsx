@@ -4,10 +4,12 @@ import Message from "./Message";
 import type { ChatMessage } from "../types";
 
 const leaflet = vi.hoisted(() => {
-  const layer = { addTo: vi.fn(), bindTooltip: vi.fn() };
-  layer.addTo.mockReturnValue(layer);
-  const map = { setView: vi.fn(), remove: vi.fn() };
-  map.setView.mockReturnValue(map);
+  // Return values go in vi.fn(impl), not mockReturnValue: restoreMocks
+  // (vite.config.ts) wipes mockReturnValue after each test but keeps impl.
+  const layer: Record<string, unknown> = { bindTooltip: vi.fn() };
+  layer.addTo = vi.fn(() => layer);
+  const map: Record<string, unknown> = { remove: vi.fn() };
+  map.setView = vi.fn(() => map);
   return {
     map,
     L: {

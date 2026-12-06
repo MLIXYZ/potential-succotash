@@ -2,6 +2,7 @@ import Chip from "@mui/material/Chip";
 import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
+import AnswerMarkdown from "./AnswerMarkdown";
 import MapCard from "./MapCard";
 import type { ChatMessage } from "../types";
 
@@ -45,10 +46,12 @@ export default function Message({ message }: { message: ChatMessage }) {
           ...bubble,
           alignSelf: "flex-start",
           lineHeight: 1.6,
+          // Markdown makes its own paragraphs and line breaks.
+          whiteSpace: "normal",
           borderRadius: "16px 16px 16px 4px",
         }}
       >
-        {message.text}
+        <AnswerMarkdown text={message.text} />
       </Paper>
 
       {message.location && <MapCard location={message.location} />}
