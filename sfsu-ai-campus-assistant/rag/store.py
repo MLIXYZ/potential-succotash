@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import Any
+from typing import Any, Iterable
 
 import numpy as np
 from pgvector.sqlalchemy import Vector
@@ -94,6 +95,30 @@ def _parse_row(content: str) -> dict[str, Any] | None:
         return None
     row = data.get("row") if isinstance(data, dict) else None
     return row if isinstance(row, dict) else None
+
+
+_ROOM_CODE = re.compile(r"^([A-Z]{2,6})[ -]?\d")
+_ROOM_FIELDS = ("room", "office_room", "location")
+
+
+def aliases_from_rows(rows: Iterable[dict[str, Any]]) -> dict[str, str]:
+    aliases: dict[str, str] = {}
+    votes: dict[str, Counter[str]] = {}
+    for row in rows:
+        name = row.get("building_name")
+        if not isinstance(name, str) or not name:
+            continue
+        alias = row.get("abbreviation_or_alias")
+        if isinstance(alias, str) and alias.strip():
+            aliases.setdefault(alias.strip(), name)
+        for field_name in _ROOM_FIELDS:
+            value = row.get(field_name)
+            match = _ROOM_CODE.match(value) if isinstance(value, str) else None
+            if match:
+                votes.setdefault(match.group(1), Counter())[name] += 1
+    for code, counts in votes.items():
+        aliases.setdefault(code, counts.most_common(1)[0][0])
+    return aliases
 
 
 def render_text(content: str, skip: frozenset[str] = frozenset()) -> str:
@@ -364,16 +389,10 @@ class Store:
         with self._engine.connect() as conn:
             contents = conn.execute(
                 select(chunks.c.content)
-                .where(chunks.c.content.like('%"abbreviation_or_alias"%'))
+                .where(chunks.c.content.like('%"building_name"%'))
                 .order_by(chunks.c.id)
             ).scalars().all()
-        aliases: dict[str, str] = {}
-        for content in contents:
-            row = _parse_row(content) or {}
-            alias, name = row.get("abbreviation_or_alias"), row.get("building_name")
-            if isinstance(alias, str) and isinstance(name, str) and alias.strip() and name:
-                aliases.setdefault(alias.strip(), name)
-        return aliases
+        return aliases_from_rows(_parse_row(content) or {} for content in contents)
 
     def add_building_coordinates(self, rows: list[dict[str, Any]]) -> int:
         with self._engine.begin() as conn:
