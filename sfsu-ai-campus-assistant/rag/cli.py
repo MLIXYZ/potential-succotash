@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import sys
 import time
 from pathlib import Path
@@ -10,7 +12,7 @@ from dotenv import find_dotenv, load_dotenv
 from .config import Settings
 from .embedder import Embedder
 from .pipeline import RAG
-from .store import check_db
+from .store import Store, check_db
 
 TEXT_SUFFIXES = {".txt", ".md", ".markdown", ".rst"}
 
@@ -23,6 +25,49 @@ def _iter_files(paths: list[str]):
             yield p
 
 
+def _json_datasets(path: Path) -> dict[str, list[str]]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    datasets = {}
+    for name, rows in data.items():
+        if name == "not_found" or not isinstance(rows, list):
+            continue
+        chunks = [
+            json.dumps({"row": row}, ensure_ascii=False)
+            for row in rows
+            if isinstance(row, dict) and row.get("source_url")
+        ]
+        if chunks:
+            datasets[name] = chunks
+    return datasets
+
+
+def _import_json(path: Path, prefix: str, only: list[str] | None, force: bool) -> None:
+    settings = Settings.from_env()
+    store = Store(settings.database_url, settings.db_schema)
+    try:
+        for name, chunks in _json_datasets(path).items():
+            if only and name not in only:
+                continue
+            source = f"{prefix}:{name}"
+            content_hash = hashlib.sha256("\n".join(chunks).encode("utf-8")).hexdigest()
+            fingerprint = (content_hash, settings.embed_model_name)
+            if not force and store.get_fingerprint(source) == fingerprint:
+                print(f"{source}: unchanged, skipped")
+                continue
+            n = store.upsert_document(
+                source,
+                {"dataset": name.replace("_", " ")},
+                content_hash,
+                settings.embed_model_name,
+                chunks,
+                [None] * len(chunks),
+            )
+            print(f"{source}: {n} rows")
+    finally:
+        store.close()
+    print("now run: python -m rag embed-missing")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="rag")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -33,6 +78,11 @@ def main() -> None:
     ingest.add_argument("--source", help="single file only: source to store, e.g. the page URL")
     ingest.add_argument("--title", help="single file only: display title")
     ingest.add_argument("--force", action="store_true", help="re-embed even if unchanged")
+    imp = sub.add_parser("import-json", help="load a collected JSON file as row chunks")
+    imp.add_argument("path")
+    imp.add_argument("--prefix", default="sfsu_collected", help="document source prefix")
+    imp.add_argument("--only", nargs="+", help="dataset names to load, e.g. departments")
+    imp.add_argument("--force", action="store_true", help="reload even if unchanged")
     search = sub.add_parser("search", help="test retrieval")
     search.add_argument("question")
     search.add_argument("-k", type=int, default=5)
@@ -72,6 +122,10 @@ def main() -> None:
         embedder.close()
         print(f"model loaded in {loaded - start:.1f}s, query embedded in "
               f"{(done - loaded) * 1000:.0f}ms, dim={len(vec)}")
+        return
+
+    if args.cmd == "import-json":
+        _import_json(Path(args.path), args.prefix, args.only, args.force)
         return
 
     rag = RAG.from_env()
