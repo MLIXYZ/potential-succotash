@@ -88,7 +88,7 @@ async def test_a_blocked_page_is_retried_in_the_headless_browser(served, monkeyp
     state.update(status=403, body="<title>Just a moment...</title>")
     opened = []
 
-    async def fake_browser(url):
+    async def fake_browser(url, wait_idle=False):
         opened.append(url)
         return 200, url, "text/html", "<main><p>Read in the browser.</p></main>"
 
@@ -102,7 +102,7 @@ async def test_a_blocked_page_is_retried_in_the_headless_browser(served, monkeyp
 async def test_the_browser_is_not_used_when_curl_works_or_the_page_is_missing(served, monkeypatch):
     _, state = served
 
-    async def never(url):
+    async def never(url, wait_idle=False):
         raise AssertionError("browser should not be used")
 
     monkeypatch.setattr(page_fetch.page_browser, "enabled", lambda: True)
@@ -170,7 +170,7 @@ async def test_claude_can_read_a_page_then_answer(live):
 
     assert answer == "Transcripts cost $10 [1]."
     assert read == [PAGE]
-    assert sent[0]["tools"] == [claude_service.READ_PAGE_TOOL]
+    assert sent[0]["tools"] == [claude_service.READ_PAGE_TOOL, claude_service.SEARCH_TOOL]
     result = sent[1]["messages"][-1]["content"][0]
     assert result["tool_use_id"] == "toolu_1"
     assert result["is_error"] is False
@@ -215,22 +215,18 @@ async def test_a_failed_lookup_is_reported_quietly_and_the_answer_still_comes(li
     assert result["content"] == claude_service.PAGE_UNAVAILABLE
 
 
-async def test_page_lookups_stop_after_two_rounds(live):
+async def test_page_lookups_stop_after_four_rounds(live):
     sent, replies, read = live
-    replies += [
-        reply("tool_use", tool_call(PAGE, "a")),
-        reply("tool_use", tool_call(PAGE, "b")),
-        reply("tool_use", tool_call(PAGE, "c")),
-        reply("end_turn", text("Final answer.")),
-    ]
+    replies += [reply("tool_use", tool_call(PAGE, f"call{i}")) for i in range(5)]
+    replies.append(reply("end_turn", text("Final answer.")))
 
     assert await claude_service.generate_answer("q", DOCS) == "Final answer."
-    assert read == [PAGE, PAGE]
-    assert sent[3]["messages"][-1]["content"][0]["is_error"] is True
-    assert len(sent) == 4
+    assert read == [PAGE] * 4
+    assert sent[5]["messages"][-1]["content"][0]["is_error"] is True
+    assert len(sent) == 6
 
 
-async def test_no_tool_is_offered_without_links_or_when_switched_off(live, monkeypatch):
+async def test_tools_are_offered_even_without_documents_unless_switched_off(live, monkeypatch):
     sent, replies, _ = live
     replies += [reply("end_turn", text("A")), reply("end_turn", text("B"))]
 
@@ -238,5 +234,92 @@ async def test_no_tool_is_offered_without_links_or_when_switched_off(live, monke
     monkeypatch.setenv("PAGE_LOOKUP", "false")
     await claude_service.generate_answer("q", DOCS)
 
-    assert "tools" not in sent[0]
+    assert len(sent[0]["tools"]) == 2
     assert "tools" not in sent[1]
+
+
+async def test_claude_can_search_then_open_a_result(live, monkeypatch):
+    sent, replies, read = live
+    result_page = "https://www.sfsu.edu/departments/registrar/transcripts"
+    searched = []
+
+    async def fake_search(query, site, allowed):
+        searched.append((query, site))
+        allowed.append(result_page)
+        return f"Transcripts\n\nLinks on this page:\n- Transcripts: {result_page}"
+
+    async def fake_read(url, allowed):
+        read.append(url)
+        return "Order transcripts online." if url in allowed else None
+
+    monkeypatch.setattr(page_fetch, "search", fake_search)
+    monkeypatch.setattr(page_fetch, "read_page", fake_read)
+    search_call = SimpleNamespace(
+        type="tool_use", id="s1", name="search_sfsu",
+        input={"query": "order transcript", "site": "www"},
+    )
+    replies += [
+        reply("tool_use", search_call),
+        reply("tool_use", tool_call(result_page, "r1")),
+        reply("end_turn", text("Order transcripts online [1].")),
+    ]
+
+    answer = await claude_service.generate_answer("How do I order a transcript?", [])
+
+    assert answer == "Order transcripts online [1]."
+    assert searched == [("order transcript", "www")]
+    assert read == [result_page]
+    first = sent[1]["messages"][-1]["content"][0]
+    assert first["is_error"] is False and "not a source" in first["content"]
+    assert "document [1]" in sent[2]["messages"][-1]["content"][0]["content"]
+
+
+def test_page_links_keeps_sfsu_links_from_the_main_content():
+    markup = (
+        '<nav><a href="/menu">Menu</a></nav><main>'
+        '<a href="/departments/registrar/transcripts">Order  <b>transcripts</b></a>'
+        '<a href="https://evil.example/x">Elsewhere</a>'
+        '<a href="#top">Top</a>'
+        '<a href="https://bulletin.sfsu.edu/programs/#C">Programs</a>'
+        '<a href="/departments/registrar/transcripts">Again</a></main>'
+    )
+    assert page_fetch.page_links(markup, PAGE) == [
+        ("Order transcripts", "https://www.sfsu.edu/departments/registrar/transcripts"),
+        ("Programs", "https://bulletin.sfsu.edu/programs/"),
+    ]
+
+
+async def test_links_on_a_page_can_be_followed_next(served):
+    calls, state = served
+    transcripts = "https://www.sfsu.edu/departments/registrar/transcripts"
+    state.update(body=f'<main><p>Registrar.</p><a href="{transcripts}">Transcripts</a></main>')
+    allowed = [PAGE]
+
+    text_read = await page_fetch.read_page(PAGE, allowed)
+
+    assert text_read == (
+        f"Registrar.\nTranscripts\n\nLinks on this page:\n- Transcripts: {transcripts}"
+    )
+    assert allowed == [PAGE, transcripts]
+    state.update(url=transcripts, body="<main><p>Order online.</p></main>")
+    assert await page_fetch.read_page(transcripts, allowed) == "Order online."
+
+
+async def test_search_builds_the_site_search_url(served, monkeypatch):
+    calls, state = served
+    state.update(url="https://bulletin.sfsu.edu/search/?search=cs+minor")
+    assert await page_fetch.search("  cs   minor ", "bulletin", []) == "Transcripts cost $10."
+    assert calls == ["https://bulletin.sfsu.edu/search/?search=cs+minor"]
+    assert await page_fetch.search("cs minor", "elsewhere", []) is None
+    assert await page_fetch.search("   ", "bulletin", []) is None
+
+    opened = []
+
+    async def fake_browser(url, wait_idle=False):
+        opened.append((url, wait_idle))
+        return 200, url, "text/html", "<main><p>Results.</p></main>"
+
+    monkeypatch.setattr(page_fetch.page_browser, "enabled", lambda: True)
+    monkeypatch.setattr(page_fetch.page_browser, "fetch", fake_browser)
+    assert await page_fetch.search("transcript", "www", []) == "Results."
+    assert opened == [("https://www.sfsu.edu/search?search=transcript", True)]
