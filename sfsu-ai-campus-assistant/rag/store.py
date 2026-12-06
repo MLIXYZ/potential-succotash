@@ -361,13 +361,12 @@ class Store:
         return {r[0]: (r[1], r[2]) for r in rows}
 
     def add_building_coordinates(self, rows: list[dict[str, Any]]) -> int:
-        if not rows:
-            return 0
-        stmt = insert(building_coordinates).on_conflict_do_nothing(
-            index_elements=[building_coordinates.c.name]
-        )
         with self._engine.begin() as conn:
-            return conn.execute(stmt, rows).rowcount
+            existing = set(conn.execute(select(building_coordinates.c.name)).scalars())
+            new = [row for row in rows if row["name"] not in existing]
+            if new:
+                conn.execute(building_coordinates.insert(), new)
+        return len(new)
 
     def delete_document(self, source: str) -> bool:
         with self._engine.begin() as conn:
