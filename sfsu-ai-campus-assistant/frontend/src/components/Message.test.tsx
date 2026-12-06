@@ -10,12 +10,14 @@ const leaflet = vi.hoisted(() => {
   layer.addTo = vi.fn(() => layer);
   const map: Record<string, unknown> = { remove: vi.fn() };
   map.setView = vi.fn(() => map);
+  map.fitBounds = vi.fn(() => map);
   return {
     map,
     L: {
       map: vi.fn(() => map),
       tileLayer: vi.fn(() => layer),
       circleMarker: vi.fn(() => layer),
+      polyline: vi.fn(() => layer),
     },
   };
 });
@@ -94,6 +96,38 @@ describe("Message", () => {
 
     expect(await screen.findByRole("region", { name: "Map of Burk Hall" })).toBeInTheDocument();
     expect(leaflet.map.setView).toHaveBeenCalledWith([37.7229, -122.47961], 17);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("joins two buildings with a line for a distance question", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const library = { name: "Library", lat: 37.7213821, lon: -122.4781507 };
+    const mwc = { name: "Mashouf Wellness Center", lat: 37.7228244, lon: -122.4844303 };
+    const message: ChatMessage = {
+      role: "assistant",
+      text: "About 580 m apart",
+      location: {
+        name: "Library to Mashouf Wellness Center",
+        lat: library.lat,
+        lon: library.lon,
+        points: [library, mwc],
+        distanceMeters: 576,
+      },
+    };
+    render(<Message message={message} />);
+
+    expect(
+      await screen.findByRole("region", { name: "Map of Library to Mashouf Wellness Center" }),
+    ).toBeInTheDocument();
+    const path = [
+      [library.lat, library.lon],
+      [mwc.lat, mwc.lon],
+    ];
+    expect(leaflet.map.fitBounds).toHaveBeenCalledWith(path, expect.anything());
+    expect(leaflet.L.polyline).toHaveBeenCalledWith(path, expect.anything());
+    expect(leaflet.L.circleMarker).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("About 580 m (0.36 mi) in a straight line")).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -7,7 +7,7 @@ import Card from "@mui/material/Card";
 import CardActions from "@mui/material/CardActions";
 import Typography from "@mui/material/Typography";
 import { brand } from "../theme";
-import type { MapLocation } from "../types";
+import type { MapLocation, MapPoint } from "../types";
 
 // Shown only when the backend sends `location: { name, mapQuery }`.
 
@@ -52,6 +52,15 @@ function geocode(query: string): Promise<Point | null> {
   return found;
 }
 
+const PIN = {
+  radius: 9,
+  weight: 3,
+  color: brand.purple,
+  fillColor: brand.gold,
+  fillOpacity: 1,
+};
+const METERS_PER_MILE = 1609.344;
+
 function LeafletMap({ point, name }: { point: Point; name: string }) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -60,21 +69,43 @@ function LeafletMap({ point, name }: { point: Point; name: string }) {
     const center: L.LatLngTuple = [point.lat, point.lon];
     const map = L.map(ref.current, { scrollWheelZoom: false }).setView(center, ZOOM);
     L.tileLayer(TILES, { maxZoom: 19, attribution: ATTRIBUTION }).addTo(map);
-    L.circleMarker(center, {
-      radius: 9,
-      weight: 3,
-      color: brand.purple,
-      fillColor: brand.gold,
-      fillOpacity: 1,
-    })
-      .addTo(map)
-      .bindTooltip(name);
+    L.circleMarker(center, PIN).addTo(map).bindTooltip(name);
     return () => {
       map.remove();
     };
   }, [point.lat, point.lon, name]);
 
   return <div ref={ref} role="region" aria-label={`Map of ${name}`} style={frame} />;
+}
+
+// Two buildings joined by a straight line, zoomed to fit both.
+function RouteMap({ points, name }: { points: MapPoint[]; name: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const key = points.map((p) => `${p.name}:${p.lat},${p.lon}`).join("|");
+
+  useEffect(() => {
+    if (!ref.current) return;
+    const path: L.LatLngTuple[] = points.map((p) => [p.lat, p.lon]);
+    const map = L.map(ref.current, { scrollWheelZoom: false });
+    map.fitBounds(path, { padding: [36, 36], maxZoom: ZOOM });
+    L.tileLayer(TILES, { maxZoom: 19, attribution: ATTRIBUTION }).addTo(map);
+    L.polyline(path, { color: brand.purple, weight: 3, dashArray: "6 8" }).addTo(map);
+    points.forEach((p, i) => {
+      L.circleMarker(path[i], PIN).addTo(map).bindTooltip(p.name, { permanent: true });
+    });
+    return () => {
+      map.remove();
+    };
+    // `key` stands in for `points`, which is a new array on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  return <div ref={ref} role="region" aria-label={`Map of ${name}`} style={frame} />;
+}
+
+function distanceLabel(meters: number): string {
+  const rounded = Math.round(meters / 10) * 10;
+  return `About ${rounded} m (${(meters / METERS_PER_MILE).toFixed(2)} mi) in a straight line`;
 }
 
 function Placeholder({ name }: { name: string }) {
@@ -122,10 +153,13 @@ export default function MapCard({ location }: { location: MapLocation }) {
   }, [query, hasCoordinates]);
 
   const point = hasCoordinates ? { lat, lon } : found;
+  const route = location.points && location.points.length >= 2 ? location.points : null;
 
   return (
     <Card variant="outlined" sx={{ borderRadius: 4 }}>
-      {point ? (
+      {route ? (
+        <RouteMap points={route} name={location.name} />
+      ) : point ? (
         <LeafletMap point={point} name={location.name} />
       ) : (
         <Placeholder name={location.name} />
@@ -133,7 +167,14 @@ export default function MapCard({ location }: { location: MapLocation }) {
       <CardActions
         sx={{ flexWrap: "wrap", justifyContent: "space-between", gap: 1.5, px: 2, py: 1.5 }}
       >
-        <Typography sx={{ fontWeight: 600 }}>{location.name}</Typography>
+        <div>
+          <Typography sx={{ fontWeight: 600 }}>{location.name}</Typography>
+          {route && location.distanceMeters !== undefined && (
+            <Typography variant="body2" color="text.secondary">
+              {distanceLabel(location.distanceMeters)}
+            </Typography>
+          )}
+        </div>
         <Button
           variant="outlined"
           href={`https://www.openstreetmap.org/search?query=${encodeURIComponent(query)}`}

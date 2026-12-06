@@ -17,6 +17,7 @@ from app.auth import router as auth_router
 from app.services.citations import (
     building_distances,
     cited_sources,
+    distance_location,
     find_location,
     group_by_source,
     strip_citations,
@@ -121,7 +122,9 @@ async def chat(request: ChatRequest, user: str = Depends(current_user)):
     # Step 3: Send the answer with only the sources it cites. The [n] markers
     # pick the sources and map pin, then come out of the text students read.
     response = {"answer": strip_citations(answer), "sources": cited_sources(answer, documents)}
-    location = find_location(search_question, answer, documents, building_coordinates())
+    location = distance_location(
+        search_question, documents, building_coordinates()
+    ) or find_location(search_question, answer, documents, building_coordinates())
     if location:
         response["location"] = location
     return response

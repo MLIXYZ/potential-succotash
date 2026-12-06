@@ -8,11 +8,21 @@ export interface Source {
   url: string;
 }
 
+export interface MapPoint {
+  name: string;
+  lat: number;
+  lon: number;
+}
+
+// `points` and `distanceMeters` are sent for "how far is A from B" questions:
+// two buildings to pin and join with a line, and the straight-line distance.
 export interface MapLocation {
   name: string;
   mapQuery?: string;
   lat?: number;
   lon?: number;
+  points?: MapPoint[];
+  distanceMeters?: number;
 }
 
 export interface ChatResponse {

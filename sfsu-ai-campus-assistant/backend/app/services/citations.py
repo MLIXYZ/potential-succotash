@@ -156,7 +156,7 @@ def _haversine_m(a: tuple[float, float], b: tuple[float, float]) -> float:
     return 2 * _EARTH_RADIUS_M * math.asin(math.sqrt(h))
 
 
-def building_distances(
+def _distance_buildings(
     question: str,
     documents: list[dict],
     coordinates: dict[str, tuple[float, float]] | None,
@@ -171,7 +171,38 @@ def building_distances(
     for name in coordinates:
         if len(name) >= 4 and re.search(rf"\b{re.escape(name)}\b", question, re.IGNORECASE):
             names.append(name)
-    located = [n for n in dict.fromkeys(names) if n in coordinates][:_MAX_DISTANCE_BUILDINGS]
+    return [n for n in dict.fromkeys(names) if n in coordinates][:_MAX_DISTANCE_BUILDINGS]
+
+
+def distance_location(
+    question: str,
+    documents: list[dict],
+    coordinates: dict[str, tuple[float, float]] | None,
+) -> dict | None:
+    located = _distance_buildings(question, documents, coordinates)
+    if len(located) < 2:
+        return None
+    a, b = located[:2]
+    points = [
+        {"name": name, "lat": coordinates[name][0], "lon": coordinates[name][1]}
+        for name in (a, b)
+    ]
+    return {
+        "name": f"{a} to {b}",
+        "mapQuery": f"{a}, {CAMPUS_MAP_SUFFIX}",
+        "lat": points[0]["lat"],
+        "lon": points[0]["lon"],
+        "points": points,
+        "distanceMeters": round(_haversine_m(coordinates[a], coordinates[b])),
+    }
+
+
+def building_distances(
+    question: str,
+    documents: list[dict],
+    coordinates: dict[str, tuple[float, float]] | None,
+) -> list[str]:
+    located = _distance_buildings(question, documents, coordinates)
     lines = []
     for a, b in combinations(located, 2):
         meters = _haversine_m(coordinates[a], coordinates[b])
