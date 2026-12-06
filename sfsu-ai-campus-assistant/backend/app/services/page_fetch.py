@@ -201,6 +201,19 @@ async def search(query: str, site: str, allowed: list[str]) -> str | None:
 
 async def _check(urls: list[str]) -> None:
     for url in urls:
+        site, _, query = url.partition(":")
+        if site in SEARCH_URLS:
+            started = time.monotonic()
+            found = await search(query, site, [])
+            seconds = time.monotonic() - started
+            if found is None:
+                print(f"FAILED   search {site}: {query}  {seconds:.1f}s")
+            else:
+                links = found.partition("Links on this page:\n")[2].splitlines()
+                print(f"OK       search {site}: {query}  {len(links)} links, {seconds:.1f}s")
+                for line in links[:5]:
+                    print(f"         {line}")
+            continue
         if not is_allowed(url):
             print(f"REFUSED  {url}  (only https pages on {ALLOWED_DOMAIN} are read)")
             continue
