@@ -7,7 +7,9 @@ number Claude can cite is one distinct source, and the answer's [n] markers
 map directly onto the source list.
 """
 
+import math
 import re
+from itertools import combinations
 
 _CITATION = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 
@@ -26,6 +28,14 @@ _STOPWORDS = frozenset(
 )
 
 CAMPUS_MAP_SUFFIX = "San Francisco"
+
+_DISTANCE_INTENT = re.compile(
+    r"\b(how far|far|distance|close|near|nearest|closest|walk|walking|between)\b",
+    re.IGNORECASE,
+)
+_MAX_DISTANCE_BUILDINGS = 5
+_EARTH_RADIUS_M = 6371000
+_METERS_PER_MILE = 1609.344
 
 
 def strip_citations(text: str) -> str:
@@ -128,3 +138,38 @@ def find_location(
     if coordinates and building["name"] in coordinates:
         location["lat"], location["lon"] = coordinates[building["name"]]
     return location
+
+
+def _haversine_m(a: tuple[float, float], b: tuple[float, float]) -> float:
+    lat1, lon1, lat2, lon2 = map(math.radians, (*a, *b))
+    h = (
+        math.sin((lat2 - lat1) / 2) ** 2
+        + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    )
+    return 2 * _EARTH_RADIUS_M * math.asin(math.sqrt(h))
+
+
+def building_distances(
+    question: str,
+    documents: list[dict],
+    coordinates: dict[str, tuple[float, float]] | None,
+) -> list[str]:
+    if not coordinates or not _DISTANCE_INTENT.search(question):
+        return []
+    names: list[str] = []
+    for doc in documents:
+        for building in doc["buildings"]:
+            if _match_score(question, building) >= 90:
+                names.append(building["name"])
+    for name in coordinates:
+        if len(name) >= 4 and re.search(rf"\b{re.escape(name)}\b", question, re.IGNORECASE):
+            names.append(name)
+    located = [n for n in dict.fromkeys(names) if n in coordinates][:_MAX_DISTANCE_BUILDINGS]
+    lines = []
+    for a, b in combinations(located, 2):
+        meters = _haversine_m(coordinates[a], coordinates[b])
+        lines.append(
+            f"{a} to {b}: about {round(meters, -1):.0f} m "
+            f"({meters / _METERS_PER_MILE:.2f} mi) in a straight line"
+        )
+    return lines

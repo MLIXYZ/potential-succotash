@@ -1,4 +1,10 @@
-from app.services.citations import cited_numbers, cited_sources, find_location, group_by_source
+from app.services.citations import (
+    building_distances,
+    cited_numbers,
+    cited_sources,
+    find_location,
+    group_by_source,
+)
 
 MAP = "https://sfsu.edu/campus-maps"
 
@@ -100,3 +106,25 @@ def test_how_do_i_get_needs_to():
     docs = group_by_source([chunk(MAP, "rows", BURK)])
     assert find_location("How do I get counseling near Burk Hall?", "See [1].", docs) is None
     assert find_location("How do I get to Burk Hall?", "See [1].", docs)["name"] == "Burk Hall"
+
+
+COORDS = {
+    "Library": (37.7213821, -122.4781507),
+    "Mashouf Wellness Center": (37.7228244, -122.4844303),
+}
+MWC = {"name": "Mashouf Wellness Center", "alias": "MWC"}
+
+
+def test_building_distances_between_named_and_retrieved_buildings():
+    docs = group_by_source([chunk(MAP, "MWC row", MWC)])
+    lines = building_distances("How far is the J. Paul Leonard Library from the MWC?", docs, COORDS)
+    assert lines == [
+        "Mashouf Wellness Center to Library: about 580 m (0.36 mi) in a straight line"
+    ]
+
+
+def test_building_distances_needs_distance_intent_and_two_buildings():
+    docs = group_by_source([chunk(MAP, "MWC row", MWC)])
+    assert building_distances("Where is the library and the MWC?", docs, COORDS) == []
+    assert building_distances("How far is the MWC?", docs, COORDS) == []
+    assert building_distances("How far is the library from the MWC?", docs, None) == []

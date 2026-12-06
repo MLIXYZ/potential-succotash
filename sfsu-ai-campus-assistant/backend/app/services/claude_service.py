@@ -64,6 +64,10 @@ SYSTEM_PROMPT = (
     "under your answer. So name the building (and its abbreviation, if any) and say "
     "what it is, but don't give campus-map grid references such as G-H6, building "
     "numbers, or directions to look them up on a campus map.\n"
+    "The context may include straight-line distances between buildings, computed "
+    "from their map coordinates. Use them when asked how far apart places are: say "
+    "the figure is a straight-line distance, so the walk is somewhat longer, and "
+    "don't cite a document for it. Don't estimate a distance that isn't given.\n"
     "You may draw a reasonable inference from what the documents state, or from "
     "what is typical for that kind of facility (for example, that a wellness center "
     "with pools has showers). If a document lists what a place contains and the "
@@ -126,6 +130,13 @@ def format_context(documents: list[dict]) -> str:
     )
 
 
+def format_distances(distances: list[str] | None) -> str:
+    if not distances:
+        return ""
+    lines = "\n".join(f"- {line}" for line in distances)
+    return f"Straight-line distances computed from map coordinates:\n{lines}\n\n"
+
+
 def history_messages(history: list[dict] | None) -> list[dict]:
     turns = [
         {"role": turn["role"], "content": strip_citations(turn["content"])}
@@ -173,6 +184,7 @@ async def generate_answer(
     documents: list[dict],
     timezone: str | None = None,
     history: list[dict] | None = None,
+    distances: list[str] | None = None,
 ) -> str:
     """Answer the question from the numbered documents. `timezone` is the
     browser's IANA zone name; it only changes what "today" means."""
@@ -199,6 +211,7 @@ async def generate_answer(
                     "role": "user",
                     "content": (
                         f"Retrieved context:\n{format_context(documents)}\n\n"
+                        f"{format_distances(distances)}"
                         f"Student question: {question}"
                     ),
                 },

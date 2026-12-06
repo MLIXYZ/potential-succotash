@@ -14,7 +14,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.auth import close_auth, current_user, init_auth
 from app.auth import router as auth_router
-from app.services.citations import cited_sources, find_location, group_by_source
+from app.services.citations import (
+    building_distances,
+    cited_sources,
+    find_location,
+    group_by_source,
+)
 from app.services.claude_service import check_config, generate_answer, standalone_question
 from app.services.rag_service import (
     RetrievalError,
@@ -102,7 +107,9 @@ async def chat(request: ChatRequest, user: str = Depends(current_user)):
         documents = group_by_source(await retrieve_documents(search_question))
 
         # Step 2: Generate answer using Claude
-        answer = await generate_answer(question, documents, request.timezone, history)
+        distances = building_distances(search_question, documents, building_coordinates())
+        extra = {"distances": distances} if distances else {}
+        answer = await generate_answer(question, documents, request.timezone, history, **extra)
 
     except (RetrievalError, APIError):
         logger.exception("Upstream AI service failure")

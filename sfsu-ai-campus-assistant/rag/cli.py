@@ -41,6 +41,18 @@ def _json_datasets(path: Path) -> dict[str, list[str]]:
     return datasets
 
 
+def _json_coordinates(path: Path) -> list[dict]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    pins = {}
+    for row in data.get("buildings") or []:
+        name = row.get("building_name")
+        if name and row.get("lat") is not None and row.get("lon") is not None:
+            pins.setdefault(name, {
+                "name": name, "lat": row["lat"], "lon": row["lon"], "osm_ref": row.get("osm_ref"),
+            })
+    return list(pins.values())
+
+
 def _import_json(path: Path, prefix: str, only: list[str] | None, force: bool) -> None:
     settings = Settings.from_env()
     store = Store(settings.database_url, settings.db_schema)
@@ -63,6 +75,13 @@ def _import_json(path: Path, prefix: str, only: list[str] | None, force: bool) -
                 [None] * len(chunks),
             )
             print(f"{source}: {n} rows")
+        pins = _json_coordinates(path)
+        if pins and (not only or "buildings" in only):
+            try:
+                added = store.add_building_coordinates(pins)
+                print(f"building_coordinates: {added} new of {len(pins)} (existing pins kept)")
+            except Exception as exc:
+                print(f"building_coordinates: not written ({type(exc).__name__}: {exc})")
     finally:
         store.close()
     print("now run: python -m rag embed-missing")

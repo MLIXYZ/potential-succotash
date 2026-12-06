@@ -360,6 +360,15 @@ class Store:
             ).all()
         return {r[0]: (r[1], r[2]) for r in rows}
 
+    def add_building_coordinates(self, rows: list[dict[str, Any]]) -> int:
+        if not rows:
+            return 0
+        stmt = insert(building_coordinates).on_conflict_do_nothing(
+            index_elements=[building_coordinates.c.name]
+        )
+        with self._engine.begin() as conn:
+            return conn.execute(stmt, rows).rowcount
+
     def delete_document(self, source: str) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(delete(documents).where(documents.c.source == source))

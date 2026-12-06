@@ -2,7 +2,7 @@ import asyncio
 import os
 import threading
 
-TOP_K = 5
+TOP_K = 10
 
 _rag = None
 _rag_lock = threading.Lock()
