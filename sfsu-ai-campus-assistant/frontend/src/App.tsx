@@ -57,14 +57,16 @@ export default function App() {
   const { user, signOut } = useAuth();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
+  const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   // Keep the newest message in view as the conversation grows.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages, loading, error]);
+    // Smooth scrolling can't keep up with text arriving many times a second.
+    bottomRef.current?.scrollIntoView({ behavior: streaming ? "auto" : "smooth", block: "end" });
+  }, [messages, loading, error, streaming]);
 
   // Cancel any in-flight request if the page unmounts.
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -75,22 +77,33 @@ export default function App() {
     setLoading(true);
 
     abortRef.current = new AbortController();
+    // The answer's slot in the list, once its first words arrive: later text
+    // and the final sources and map replace that same message.
+    const index = messages.length + 1;
+    let started = false;
+    const show = (reply: ChatMessage) => {
+      started = true;
+      setMessages((m) => [...m.slice(0, index), reply]);
+    };
     try {
-      const data = await sendMessage(text, messages, abortRef.current.signal);
-      setMessages((m) => [
-        ...m,
-        {
-          role: "assistant",
-          text: data.answer,
-          sources: data.sources ?? [],
-          location: data.location,
-        },
-      ]);
+      const data = await sendMessage(text, messages, abortRef.current.signal, (partial) => {
+        setStreaming(true);
+        show({ role: "assistant", text: partial });
+      });
+      show({
+        role: "assistant",
+        text: data.answer,
+        sources: data.sources ?? [],
+        location: data.location,
+      });
     } catch (err) {
       if (isAbort(err)) return;
+      // Half an answer is worse than none: drop it and show the error.
+      if (started) setMessages((m) => m.slice(0, index));
       setError(err instanceof ChatError ? err.message : "Unexpected error. Please try again.");
     } finally {
       setLoading(false);
+      setStreaming(false);
     }
   }
 
@@ -135,7 +148,7 @@ export default function App() {
             <Message key={i} message={m} />
           ))}
 
-          {loading && <TypingIndicator />}
+          {loading && !streaming && <TypingIndicator />}
 
           {error && (
             <Alert severity="error" variant="outlined" sx={{ alignSelf: "flex-start" }}>

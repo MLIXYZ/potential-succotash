@@ -12,10 +12,57 @@ export function isAbort(err: unknown): boolean {
 const HISTORY_TURNS = 6;
 const HISTORY_CHARS = 4000;
 
+const UNAVAILABLE = "The assistant is temporarily unavailable. Please try again in a moment.";
+const INTERRUPTED = "The answer was interrupted. Please try again.";
+
+type StreamEvent =
+  { type: "delta"; text: string } | ({ type: "done" } & ChatResponse) | { type: "error" };
+
+// Reads /api/chat/stream: one JSON object per line. `onText` gets the answer so
+// far each time more arrives; the returned value is the final, complete reply.
+async function readStream(res: Response, onText?: (text: string) => void): Promise<ChatResponse> {
+  if (!res.body) throw new ChatError(INTERRUPTED);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let text = "";
+  let done: ChatResponse | null = null;
+
+  const handle = (line: string) => {
+    if (!line.trim()) return;
+    const event = JSON.parse(line) as StreamEvent;
+    if (event.type === "delta") {
+      text += event.text;
+      onText?.(text);
+    } else if (event.type === "done") {
+      done = { answer: event.answer, sources: event.sources, location: event.location };
+    } else if (event.type === "error") {
+      throw new ChatError(UNAVAILABLE);
+    }
+  };
+
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      buffer += decoder.decode(chunk.value, { stream: !chunk.done });
+      const lines = buffer.split("\n");
+      buffer = chunk.done ? "" : (lines.pop() ?? "");
+      lines.forEach(handle);
+      if (chunk.done) break;
+    }
+  } catch (err) {
+    if (isAbort(err) || err instanceof ChatError) throw err;
+    throw new ChatError(INTERRUPTED);
+  }
+  if (!done) throw new ChatError(INTERRUPTED);
+  return done;
+}
+
 export async function sendMessage(
   message: string,
   previous: ChatMessage[] = [],
   signal?: AbortSignal,
+  onText?: (text: string) => void,
 ): Promise<ChatResponse> {
   const history = previous
     .slice(-HISTORY_TURNS)
@@ -24,7 +71,7 @@ export async function sendMessage(
 
   let res: Response;
   try {
-    res = await fetch("/api/chat", {
+    res = await fetch("/api/chat/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       // The browser's IANA zone (e.g. "America/Los_Angeles") so answers use the user's "today".
@@ -45,13 +92,13 @@ export async function sendMessage(
     // 502: retrieval or Claude failed, 422: bad input.
     const messages: Record<number, string> = {
       401: "Your session has expired. Please sign in again.",
-      502: "The assistant is temporarily unavailable. Please try again in a moment.",
+      502: UNAVAILABLE,
     };
     throw new ChatError(
       messages[res.status] ?? "Something went wrong with that question. Please try again.",
     );
   }
-  return (await res.json()) as ChatResponse;
+  return readStream(res, onText);
 }
 
 // ---------------------------------------------------------------------------

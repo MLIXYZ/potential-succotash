@@ -1,4 +1,6 @@
 import os
+import re
+from collections.abc import AsyncIterator
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -16,6 +18,10 @@ MAX_OUTPUT_TOKENS = 2000
 # latency/cost) small. Override with ASSISTANT_CLAUDE_EFFORT=medium|high if quality needs it.
 DEFAULT_EFFORT = "low"
 TRUNCATED_NOTE = "\n\n(This answer was cut short. Try asking a narrower question.)"
+REFUSAL_ANSWER = (
+    "Sorry, I can't help with that one. For SFSU questions, try "
+    "https://www.sfsu.edu/ or ask me about campus dates, places, or offices."
+)
 REQUEST_TIMEOUT_SECONDS = 30.0
 HISTORY_TURNS = 6
 REWRITE_MAX_TOKENS = 500
@@ -204,30 +210,71 @@ async def generate_answer(
         api_key=os.environ["ANTHROPIC_API_KEY"], timeout=REQUEST_TIMEOUT_SECONDS
     ) as client:
         response = await client.messages.create(
-            model=os.environ["CLAUDE_MODEL"],
-            max_tokens=MAX_OUTPUT_TOKENS,
-            output_config={"effort": os.getenv("ASSISTANT_CLAUDE_EFFORT", DEFAULT_EFFORT)},
-            system=system_prompt(resolve_timezone(timezone)),
-            messages=[
-                *history_messages(history),
-                {
-                    "role": "user",
-                    "content": (
-                        f"Retrieved context:\n{format_context(documents)}\n\n"
-                        f"{format_distances(distances)}"
-                        f"Student question: {question}"
-                    ),
-                },
-            ],
+            **_answer_request(question, documents, timezone, history, distances)
         )
+    return _final_answer(response)
 
+
+def _answer_request(
+    question: str,
+    documents: list[dict],
+    timezone: str | None,
+    history: list[dict] | None,
+    distances: list[str] | None,
+) -> dict:
+    return {
+        "model": os.environ["CLAUDE_MODEL"],
+        "max_tokens": MAX_OUTPUT_TOKENS,
+        "output_config": {"effort": os.getenv("ASSISTANT_CLAUDE_EFFORT", DEFAULT_EFFORT)},
+        "system": system_prompt(resolve_timezone(timezone)),
+        "messages": [
+            *history_messages(history),
+            {
+                "role": "user",
+                "content": (
+                    f"Retrieved context:\n{format_context(documents)}\n\n"
+                    f"{format_distances(distances)}"
+                    f"Student question: {question}"
+                ),
+            },
+        ],
+    }
+
+
+def _final_answer(response) -> str:
     # Thinking blocks are skipped: only text blocks are shown to the student.
     answer = "\n".join(block.text for block in response.content if block.type == "text").strip()
     if response.stop_reason == "refusal" or not answer:
-        return (
-            "Sorry, I can't help with that one. For SFSU questions, try "
-            "https://www.sfsu.edu/ or ask me about campus dates, places, or offices."
-        )
+        return REFUSAL_ANSWER
     if response.stop_reason == "max_tokens":
         answer += TRUNCATED_NOTE
     return answer
+
+
+class AnswerStream:
+    def __init__(
+        self,
+        question: str,
+        documents: list[dict],
+        timezone: str | None = None,
+        history: list[dict] | None = None,
+        distances: list[str] | None = None,
+    ) -> None:
+        self._args = (question, documents, timezone, history, distances)
+        self.answer = ""
+
+    async def deltas(self) -> AsyncIterator[str]:
+        if _use_mock():
+            self.answer = await generate_answer(*self._args)
+            for piece in re.findall(r"\S+\s*", self.answer):
+                yield piece
+            return
+
+        async with AsyncAnthropic(
+            api_key=os.environ["ANTHROPIC_API_KEY"], timeout=REQUEST_TIMEOUT_SECONDS
+        ) as client:
+            async with client.messages.stream(**_answer_request(*self._args)) as stream:
+                async for text in stream.text_stream:
+                    yield text
+                response = await stream.get_final_message()
+        self.answer = _final_answer(response)

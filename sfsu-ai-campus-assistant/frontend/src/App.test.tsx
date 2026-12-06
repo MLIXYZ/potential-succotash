@@ -32,7 +32,33 @@ describe("App", () => {
     expect(screen.getByText("library hours?")).toBeInTheDocument();
     expect(await screen.findByText("The library is open.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Library" })).toBeInTheDocument();
-    expect(sendMessage).toHaveBeenCalledWith("library hours?", [], expect.any(AbortSignal));
+    expect(sendMessage).toHaveBeenCalledWith(
+      "library hours?",
+      [],
+      expect.any(AbortSignal),
+      expect.any(Function),
+    );
+  });
+
+  it("shows the answer as it streams in, then the final reply", async () => {
+    let finish: (reply: { answer: string }) => void = () => {};
+    sendMessage.mockImplementation((_message, _previous, _signal, onText) => {
+      onText?.("The library");
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+    render(<App />);
+
+    await ask("library hours?");
+
+    expect(await screen.findByText("The library")).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Assistant is typing" })).not.toBeInTheDocument();
+
+    finish({ answer: "The library is open." });
+
+    expect(await screen.findByText("The library is open.")).toBeInTheDocument();
+    expect(screen.queryByText("The library")).not.toBeInTheDocument();
   });
 
   it("shows the ChatError message when the request fails", async () => {

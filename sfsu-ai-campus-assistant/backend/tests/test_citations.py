@@ -4,6 +4,7 @@ from app.services.citations import (
     cited_sources,
     find_location,
     group_by_source,
+    streamable_text,
     strip_citations,
 )
 import pytest
@@ -178,3 +179,23 @@ def test_building_distances_needs_distance_intent_and_two_buildings():
 )
 def test_strip_citations_leaves_clean_text(raw, shown):
     assert strip_citations(raw) == shown
+
+
+def test_streamable_text_holds_back_unfinished_citation_markers():
+    assert streamable_text("Finals end Dec 18 [") == "Finals end Dec 18"
+    assert streamable_text("Finals end Dec 18 [1") == "Finals end Dec 18"
+    assert streamable_text("Finals end Dec 18 [1]") == "Finals end Dec 18"
+    assert streamable_text("Finals end Dec 18 [1].") == "Finals end Dec 18."
+    assert streamable_text("See [the site](https://sfsu.edu/) now") == (
+        "See [the site](https://sfsu.edu/) now"
+    )
+
+
+def test_streamable_text_only_ever_grows():
+    raw = "Classes end Dec 11 [1][2], per [1, 3].\n\nSee [the site](https://sfsu.edu/) [4]."
+    shown = ""
+    for end in range(len(raw) + 1):
+        visible = streamable_text(raw[:end])
+        assert visible.startswith(shown)
+        shown = visible
+    assert shown == strip_citations(raw)

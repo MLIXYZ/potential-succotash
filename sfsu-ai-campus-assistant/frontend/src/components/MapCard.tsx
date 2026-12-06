@@ -5,6 +5,7 @@ import "leaflet/dist/leaflet.css";
 import Button from "@mui/material/Button";
 import Card from "@mui/material/Card";
 import CardActions from "@mui/material/CardActions";
+import Link from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
 import { brand } from "../theme";
 import type { MapLocation, MapPoint } from "../types";
@@ -178,6 +179,18 @@ export default function MapCard({ location }: { location: MapLocation }) {
               {distanceLabel(location.distanceMeters)}
             </Typography>
           )}
+          <Typography variant="caption" color="text.secondary" component="p">
+            Map data and locations ©{" "}
+            <Link
+              href="https://www.openstreetmap.org/copyright"
+              target="_blank"
+              rel="noopener noreferrer"
+              color="inherit"
+            >
+              OpenStreetMap contributors
+            </Link>
+            . Positions are approximate.
+          </Typography>
         </div>
         <Button
           variant="outlined"

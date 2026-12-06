@@ -208,3 +208,51 @@ def test_chat_hides_citation_markers_but_keeps_sources(signed_in, spy_generation
     body = res.json()
     assert body["answer"] == "answer"  # "[1]" stripped from the text
     assert body["sources"]  # still worked out from the marker
+
+
+# --- streaming --------------------------------------------------------------
+
+
+def stream_events(client, message):
+    import json
+
+    res = client.post("/api/chat/stream", json={"message": message})
+    assert res.status_code == 200
+    return [json.loads(line) for line in res.text.splitlines() if line]
+
+
+def test_stream_sends_the_answer_in_pieces_then_the_full_reply(signed_in):
+    events = stream_events(signed_in, "When does the semester start?")
+    deltas = [e["text"] for e in events if e["type"] == "delta"]
+    done = events[-1]
+
+    assert len(deltas) > 1
+    assert done["type"] == "done"
+    assert "".join(deltas) == done["answer"]
+    assert "[1]" not in done["answer"]
+    assert done["sources"] == [
+        {"title": "SFSU Academic Calendar", "url": "https://academicresources.sfsu.edu/calendars"}
+    ]
+    assert done == {"type": "done", **signed_in.post(
+        "/api/chat", json={"message": "When does the semester start?"}
+    ).json()}
+
+
+def test_stream_requires_sign_in(client):
+    assert client.post("/api/chat/stream", json={"message": "hi"}).status_code == 401
+
+
+def test_stream_reports_a_claude_failure_as_an_error_event(signed_in, monkeypatch):
+    from anthropic import APIError
+
+    class Broken:
+        def __init__(self, *args, **kwargs):
+            self.answer = ""
+
+        async def deltas(self):
+            yield "Finals "
+            raise APIError("boom", request=None, body=None)
+
+    monkeypatch.setattr(main, "AnswerStream", Broken)
+    events = stream_events(signed_in, "When are finals?")
+    assert [e["type"] for e in events] == ["delta", "error"]

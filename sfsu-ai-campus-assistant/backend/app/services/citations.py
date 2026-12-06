@@ -51,6 +51,13 @@ def strip_citations(text: str) -> str:
     return _CITATION_WITH_SPACE.sub("", text).strip()
 
 
+def streamable_text(raw: str) -> str:
+    opened = raw.rfind("[")
+    if opened != -1 and ("]" not in raw[opened:] or raw.endswith("]")):
+        raw = raw[:opened]
+    return strip_citations(raw)
+
+
 def group_by_source(chunks: list[dict]) -> list[dict]:
     """Merge chunks that share a URL, keeping the best-ranked chunk's position."""
     documents: dict[str, dict] = {}

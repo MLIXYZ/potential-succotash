@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -8,6 +9,7 @@ from anthropic import APIError
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -22,9 +24,15 @@ from app.services.citations import (
     group_by_source,
     has_distance_intent,
     points_location,
+    streamable_text,
     strip_citations,
 )
-from app.services.claude_service import check_config, generate_answer, standalone_question
+from app.services.claude_service import (
+    AnswerStream,
+    check_config,
+    generate_answer,
+    standalone_question,
+)
 from app.services.places import resolve_places
 from app.services.rag_service import (
     RetrievalError,
@@ -94,18 +102,13 @@ async def health_check():
     return {"status": "ok"}
 
 
-# Chat endpoint. Requires a signed-in user: the frontend route guard only hides
-# the page, so the API has to enforce access itself.
-@app.post("/api/chat")
-async def chat(request: ChatRequest, user: str = Depends(current_user)):
+async def _prepare(request: ChatRequest) -> dict:
     question = request.message.strip()
 
     if not question:
         raise HTTPException(status_code=422, detail="Message cannot be empty")
 
     history = [turn.model_dump() for turn in request.history]
-    search_question = question
-    points: list[dict] = []
 
     try:
         search_question = await standalone_question(question, history)
@@ -113,7 +116,6 @@ async def chat(request: ChatRequest, user: str = Depends(current_user)):
         # Step 1: Retrieve chunks and merge them into one numbered document per source
         documents = group_by_source(await retrieve_documents(search_question))
 
-        # Step 2: Generate answer using Claude
         points = building_points(
             search_question, documents, building_coordinates(), building_aliases()
         )
@@ -121,25 +123,101 @@ async def chat(request: ChatRequest, user: str = Depends(current_user)):
             points = await resolve_places(
                 search_question, building_coordinates(), building_aliases()
             ) or points
-        distances = distance_lines(points)
-        extra = {"distances": distances} if distances else {}
-        answer = await generate_answer(question, documents, request.timezone, history, **extra)
-
     except (RetrievalError, APIError):
         logger.exception("Upstream AI service failure")
         raise HTTPException(
             status_code=502, detail="An AI service is temporarily unavailable"
         )
 
-    # Step 3: Send the answer with only the sources it cites. The [n] markers
-    # pick the sources and map pin, then come out of the text students read.
+    distances = distance_lines(points)
+    return {
+        "question": question,
+        "search_question": search_question,
+        "history": history,
+        "documents": documents,
+        "points": points,
+        "extra": {"distances": distances} if distances else {},
+    }
+
+
+def _response(prepared: dict, answer: str) -> dict:
+    # The [n] markers pick the sources and map pin, then come out of the text
+    # students read.
+    documents = prepared["documents"]
     response = {"answer": strip_citations(answer), "sources": cited_sources(answer, documents)}
-    location = points_location(points) or find_location(
-        search_question, answer, documents, building_coordinates()
+    location = points_location(prepared["points"]) or find_location(
+        prepared["search_question"], answer, documents, building_coordinates()
     )
     if location:
         response["location"] = location
     return response
+
+
+# Chat endpoint. Requires a signed-in user: the frontend route guard only hides
+# the page, so the API has to enforce access itself.
+@app.post("/api/chat")
+async def chat(request: ChatRequest, user: str = Depends(current_user)):
+    prepared = await _prepare(request)
+
+    try:
+        # Step 2: Generate answer using Claude
+        answer = await generate_answer(
+            prepared["question"],
+            prepared["documents"],
+            request.timezone,
+            prepared["history"],
+            **prepared["extra"],
+        )
+    except APIError:
+        logger.exception("Upstream AI service failure")
+        raise HTTPException(
+            status_code=502, detail="An AI service is temporarily unavailable"
+        )
+
+    # Step 3: Send the answer with only the sources it cites
+    return _response(prepared, answer)
+
+
+def _line(event: dict) -> str:
+    return json.dumps(event, ensure_ascii=False) + "\n"
+
+
+# Same answer as /api/chat, sent as it is written: one JSON object per line.
+#   {"type": "delta", "text": ...}   more answer text, citation markers removed
+#   {"type": "done", "answer", "sources", "location"?}   the final /api/chat body
+#   {"type": "error"}   Claude failed part-way
+@app.post("/api/chat/stream")
+async def chat_stream(request: ChatRequest, user: str = Depends(current_user)):
+    prepared = await _prepare(request)
+    stream = AnswerStream(
+        prepared["question"],
+        prepared["documents"],
+        request.timezone,
+        prepared["history"],
+        **prepared["extra"],
+    )
+
+    async def lines():
+        raw = ""
+        sent = ""
+        try:
+            async for text in stream.deltas():
+                raw += text
+                visible = streamable_text(raw)
+                if len(visible) > len(sent) and visible.startswith(sent):
+                    yield _line({"type": "delta", "text": visible[len(sent):]})
+                    sent = visible
+        except APIError:
+            logger.exception("Upstream AI service failure")
+            yield _line({"type": "error"})
+            return
+        yield _line({"type": "done", **_response(prepared, stream.answer)})
+
+    return StreamingResponse(
+        lines(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 class SPAStaticFiles(StaticFiles):
