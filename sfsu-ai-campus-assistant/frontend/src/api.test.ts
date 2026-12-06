@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ChatError, sendMessage } from "./api";
+import type { ChatMessage } from "./types";
 
 function mockFetch(impl: () => Promise<Response>) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(impl);
@@ -26,8 +27,25 @@ describe("sendMessage", () => {
     expect(init?.method).toBe("POST");
     expect(JSON.parse(String(init?.body))).toEqual({
       message: "hello",
+      history: [],
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
+  });
+
+  it("sends the recent conversation as history", async () => {
+    const fetchSpy = mockFetch(
+      async () => new Response(JSON.stringify({ answer: "Yes" }), { status: 200 }),
+    );
+    const previous = Array.from({ length: 8 }, (_, i): ChatMessage =>
+      i % 2 === 0 ? { role: "user", text: `q${i}` } : { role: "assistant", text: `a${i}` },
+    );
+
+    await sendMessage("does it have a pool", previous);
+
+    const sent = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body));
+    expect(sent.history).toHaveLength(6);
+    expect(sent.history[0]).toEqual({ role: "user", content: "q2" });
+    expect(sent.history[5]).toEqual({ role: "assistant", content: "a7" });
   });
 
   it("maps a 502 to the temporarily-unavailable message", async () => {

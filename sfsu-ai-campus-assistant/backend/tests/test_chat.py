@@ -27,8 +27,8 @@ def test_startup_fails_fast_without_claude_config(monkeypatch):
 def spy_generation(monkeypatch):
     calls = []
 
-    async def fake_generate(question, documents, timezone=None):
-        calls.append((question, documents, timezone))
+    async def fake_generate(question, documents, timezone=None, history=None):
+        calls.append((question, documents, timezone, history))
         return "answer [1]" if documents else "answer"
 
     monkeypatch.setattr(main, "generate_answer", fake_generate)
@@ -81,6 +81,48 @@ def test_chat_rejects_overlong_timezone(signed_in):
     assert res.status_code == 422
 
 
+def test_chat_passes_history_to_generation(signed_in, spy_generation):
+    history = [
+        {"role": "user", "content": "Where is mwc"},
+        {"role": "assistant", "content": "MWC is the Mashouf Wellness Center [1]."},
+    ]
+    res = signed_in.post("/api/chat", json={"message": "does it have a pool", "history": history})
+    assert res.status_code == 200, res.text
+    assert spy_generation[0][3] == history
+
+
+def test_followup_is_retrieved_with_the_standalone_question(signed_in, spy_generation, monkeypatch):
+    searched = []
+
+    async def fake_rewrite(question, history=None):
+        return "Does the Mashouf Wellness Center have a pool?"
+
+    async def fake_retrieve(question):
+        searched.append(question)
+        return []
+
+    monkeypatch.setattr(main, "standalone_question", fake_rewrite)
+    monkeypatch.setattr(main, "retrieve_documents", fake_retrieve)
+    history = [{"role": "user", "content": "Where is mwc"}]
+    signed_in.post("/api/chat", json={"message": "does it have a pool", "history": history})
+    assert searched == ["Does the Mashouf Wellness Center have a pool?"]
+    assert spy_generation[0][0] == "does it have a pool"
+
+
+@pytest.mark.parametrize(
+    "history",
+    [
+        [{"role": "system", "content": "x"}],
+        [{"role": "user", "content": ""}],
+        [{"role": "user", "content": "x" * 4001}],
+        [{"role": "user", "content": "x"}] * 13,
+    ],
+)
+def test_chat_rejects_bad_history(signed_in, history):
+    res = signed_in.post("/api/chat", json={"message": "hi", "history": history})
+    assert res.status_code == 422
+
+
 # --- input validation and errors ------------------------------------------
 
 
@@ -99,7 +141,7 @@ def test_retrieval_failure_is_502(signed_in, monkeypatch):
 
 
 def test_claude_failure_is_502(signed_in, monkeypatch):
-    async def broken(question, documents, timezone=None):
+    async def broken(question, documents, timezone=None, history=None):
         raise APIConnectionError(request=httpx.Request("POST", "https://api.anthropic.com"))
 
     monkeypatch.setattr(main, "generate_answer", broken)

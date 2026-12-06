@@ -1,5 +1,5 @@
 // Backend contract (backend/app/main.py), requires a signed-in session cookie:
-//   POST /api/chat  { message, timezone? }  ->  { answer, sources: [{ title, url }], location? }
+//   POST /api/chat  { message, history?: [{ role, content }], timezone? }  ->  { answer, sources: [{ title, url }], location? }
 // `sources` lists only the documents the answer cites. `location` is sent for
 // "where is ..." questions that match a verified campus building.
 
