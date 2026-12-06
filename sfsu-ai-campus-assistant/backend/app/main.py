@@ -2,6 +2,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 from anthropic import APIError
 from dotenv import load_dotenv
@@ -14,7 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.auth import close_auth, current_user, init_auth
 from app.auth import router as auth_router
 from app.services.citations import cited_sources, find_location, group_by_source
-from app.services.claude_service import check_config, generate_answer
+from app.services.claude_service import check_config, generate_answer, standalone_question
 from app.services.rag_service import (
     RetrievalError,
     building_coordinates,
@@ -64,8 +65,14 @@ app.include_router(auth_router)
 
 
 # Define the expected request body
+class HistoryTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
+    history: list[HistoryTurn] = Field(default_factory=list, max_length=12)
     # Browser's IANA time zone; unknown or missing falls back to campus time.
     timezone: str | None = Field(default=None, max_length=64)
 
@@ -85,12 +92,17 @@ async def chat(request: ChatRequest, user: str = Depends(current_user)):
     if not question:
         raise HTTPException(status_code=422, detail="Message cannot be empty")
 
+    history = [turn.model_dump() for turn in request.history]
+    search_question = question
+
     try:
+        search_question = await standalone_question(question, history)
+
         # Step 1: Retrieve chunks and merge them into one numbered document per source
-        documents = group_by_source(await retrieve_documents(question))
+        documents = group_by_source(await retrieve_documents(search_question))
 
         # Step 2: Generate answer using Claude
-        answer = await generate_answer(question, documents, request.timezone)
+        answer = await generate_answer(question, documents, request.timezone, history)
 
     except (RetrievalError, APIError):
         logger.exception("Upstream AI service failure")
@@ -100,7 +112,7 @@ async def chat(request: ChatRequest, user: str = Depends(current_user)):
 
     # Step 3: Send the answer with only the sources it cites
     response = {"answer": answer, "sources": cited_sources(answer, documents)}
-    location = find_location(question, answer, documents, building_coordinates())
+    location = find_location(search_question, answer, documents, building_coordinates())
     if location:
         response["location"] = location
     return response

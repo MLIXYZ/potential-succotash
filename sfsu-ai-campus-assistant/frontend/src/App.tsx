@@ -76,7 +76,7 @@ export default function App() {
 
     abortRef.current = new AbortController();
     try {
-      const data = await sendMessage(text, abortRef.current.signal);
+      const data = await sendMessage(text, messages, abortRef.current.signal);
       setMessages((m) => [
         ...m,
         {

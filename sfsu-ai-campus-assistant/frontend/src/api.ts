@@ -1,6 +1,6 @@
 // Single place that talks to the backend, so a contract change touches one file.
 // The request/response shapes live in types.ts.
-import type { AuthCredentials, ChatResponse, User } from "./types";
+import type { AuthCredentials, ChatMessage, ChatResponse, User } from "./types";
 
 export class ChatError extends Error {}
 
@@ -9,14 +9,30 @@ export function isAbort(err: unknown): boolean {
   return (err as { name?: unknown } | null)?.name === "AbortError";
 }
 
-export async function sendMessage(message: string, signal?: AbortSignal): Promise<ChatResponse> {
+const HISTORY_TURNS = 6;
+const HISTORY_CHARS = 4000;
+
+export async function sendMessage(
+  message: string,
+  previous: ChatMessage[] = [],
+  signal?: AbortSignal,
+): Promise<ChatResponse> {
+  const history = previous
+    .slice(-HISTORY_TURNS)
+    .map((m) => ({ role: m.role, content: m.text.slice(0, HISTORY_CHARS) }))
+    .filter((turn) => turn.content.length > 0);
+
   let res: Response;
   try {
     res = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       // The browser's IANA zone (e.g. "America/Los_Angeles") so answers use the user's "today".
-      body: JSON.stringify({ message, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+      body: JSON.stringify({
+        message,
+        history,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      }),
       signal,
     });
   } catch (err) {

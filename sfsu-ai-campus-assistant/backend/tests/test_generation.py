@@ -79,6 +79,30 @@ async def test_live_request_shape(monkeypatch):
     assert "[1] Calendar\nSource: https://x.sfsu.edu/cal" in content
     assert content.endswith("Student question: When?")
 
+    history = [
+        {"role": "assistant", "content": "orphan"},
+        {"role": "user", "content": "Where is mwc"},
+        {"role": "assistant", "content": "MWC is the Mashouf Wellness Center [1]."},
+    ]
+    await claude_service.generate_answer("Does it have a pool?", docs, None, history)
+    messages = sent["request"]["messages"]
+    assert messages[:2] == [
+        {"role": "user", "content": "Where is mwc"},
+        {"role": "assistant", "content": "MWC is the Mashouf Wellness Center ."},
+    ]
+    assert messages[2]["content"].endswith("Student question: Does it have a pool?")
+
+    sent["text"] = "Does the Mashouf Wellness Center have a pool?"
+    rewritten = await claude_service.standalone_question("Does it have a pool?", history)
+    assert rewritten == "Does the Mashouf Wellness Center have a pool?"
+    prompt = sent["request"]["messages"][0]["content"]
+    assert "Assistant: MWC is the Mashouf Wellness Center" in prompt
+    assert prompt.endswith("Latest question: Does it have a pool?")
+
+    sent.pop("request")
+    assert await claude_service.standalone_question("Where is mwc", []) == "Where is mwc"
+    assert "request" not in sent
+
 
 @pytest.mark.parametrize(
     "stop_reason,text,expected",

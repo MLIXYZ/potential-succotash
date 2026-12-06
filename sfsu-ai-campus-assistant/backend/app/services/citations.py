@@ -28,6 +28,10 @@ _STOPWORDS = frozenset(
 CAMPUS_MAP_SUFFIX = "San Francisco"
 
 
+def strip_citations(text: str) -> str:
+    return _CITATION.sub("", text).strip()
+
+
 def group_by_source(chunks: list[dict]) -> list[dict]:
     """Merge chunks that share a URL, keeping the best-ranked chunk's position."""
     documents: dict[str, dict] = {}

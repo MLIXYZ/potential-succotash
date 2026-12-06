@@ -32,7 +32,7 @@ describe("App", () => {
     expect(screen.getByText("library hours?")).toBeInTheDocument();
     expect(await screen.findByText("The library is open.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Library" })).toBeInTheDocument();
-    expect(sendMessage).toHaveBeenCalledWith("library hours?", expect.any(AbortSignal));
+    expect(sendMessage).toHaveBeenCalledWith("library hours?", [], expect.any(AbortSignal));
   });
 
   it("shows the ChatError message when the request fails", async () => {
