@@ -1,0 +1,242 @@
+from types import SimpleNamespace
+
+import pytest
+
+from app.services import claude_service, page_fetch
+
+PAGE = "https://www.sfsu.edu/departments/registrar"
+DOCS = [{
+    "title": "Registrar's Office",
+    "source": PAGE,
+    "content": "website url: https://registrar.sfsu.edu/forms. See http://evil.example/x",
+    "buildings": [],
+}]
+
+
+def test_only_https_sfsu_links_from_the_documents_are_allowed():
+    assert page_fetch.allowed_urls(DOCS) == [PAGE, "https://registrar.sfsu.edu/forms"]
+    assert not page_fetch.is_allowed("http://www.sfsu.edu/")
+    assert not page_fetch.is_allowed("https://sfsu.edu.evil.example/")
+    assert not page_fetch.is_allowed("https://user@www.sfsu.edu/")
+    assert not page_fetch.is_allowed("https://www.sfsu.edu:8443/")
+    assert not page_fetch.is_allowed("https://127.0.0.1/")
+
+
+def test_page_text_keeps_the_main_content_only():
+    markup = (
+        "<html><head><script>x()</script></head><body><nav>Menu</nav>"
+        "<main><h1>Hours</h1><p>Open 9&nbsp;a.m. &amp; later</p><style>p{}</style></main>"
+        "<footer>Footer</footer></body></html>"
+    )
+    assert page_fetch.page_text(markup) == "Hours\nOpen 9 a.m. & later"
+
+
+async def test_read_page_refuses_urls_that_are_not_on_file():
+    assert await page_fetch.read_page("https://www.sfsu.edu/other", [PAGE]) is None
+
+
+@pytest.fixture
+def served(monkeypatch):
+    calls = []
+    state = {
+        "status": 200,
+        "url": PAGE,
+        "type": "text/html; charset=UTF-8",
+        "body": "<main><p>Transcripts cost $10.</p></main>",
+    }
+
+    async def fake_fetch(url):
+        calls.append(url)
+        return state["status"], state["url"], state["type"], state["body"]
+
+    monkeypatch.setattr(page_fetch, "_fetch", fake_fetch)
+    monkeypatch.setattr(page_fetch.page_browser, "enabled", lambda: False)
+    page_fetch._cache.clear()
+    return calls, state
+
+
+async def test_read_page_caches_what_it_read(served):
+    calls, _ = served
+    assert await page_fetch.read_page(PAGE, [PAGE]) == "Transcripts cost $10."
+    assert await page_fetch.read_page(PAGE, [PAGE]) == "Transcripts cost $10."
+    assert calls == [PAGE]
+
+
+def test_curl_is_called_with_browser_headers_and_https_only():
+    command = page_fetch._curl_command(PAGE)
+    assert command[0] == "curl"
+    assert command[-2:] == ["--", PAGE]
+    assert any("Chrome" in part for part in command)
+    assert command[command.index("--proto-redir") + 1] == "=https"
+
+
+@pytest.mark.parametrize("change", [
+    {"status": 403, "body": "<title>Just a moment...</title>"},
+    {"body": "<html><title>Just a moment...</title></html>"},
+    {"status": 404},
+    {"url": "https://evil.example/landing"},
+    {"type": "application/pdf"},
+])
+async def test_read_page_gives_nothing_for_blocked_or_unusable_pages(served, change):
+    _, state = served
+    state.update(change)
+    assert await page_fetch.read_page(PAGE, [PAGE]) is None
+
+
+async def test_a_blocked_page_is_retried_in_the_headless_browser(served, monkeypatch):
+    calls, state = served
+    state.update(status=403, body="<title>Just a moment...</title>")
+    opened = []
+
+    async def fake_browser(url):
+        opened.append(url)
+        return 200, url, "text/html", "<main><p>Read in the browser.</p></main>"
+
+    monkeypatch.setattr(page_fetch.page_browser, "enabled", lambda: True)
+    monkeypatch.setattr(page_fetch.page_browser, "fetch", fake_browser)
+
+    assert await page_fetch.read_page(PAGE, [PAGE]) == "Read in the browser."
+    assert opened == [PAGE]
+
+
+async def test_the_browser_is_not_used_when_curl_works_or_the_page_is_missing(served, monkeypatch):
+    _, state = served
+
+    async def never(url):
+        raise AssertionError("browser should not be used")
+
+    monkeypatch.setattr(page_fetch.page_browser, "enabled", lambda: True)
+    monkeypatch.setattr(page_fetch.page_browser, "fetch", never)
+
+    assert await page_fetch.read_page(PAGE, [PAGE]) == "Transcripts cost $10."
+    page_fetch._cache.clear()
+    state.update(status=404)
+    assert await page_fetch.read_page(PAGE, [PAGE]) is None
+
+
+def tool_call(url, call_id="toolu_1"):
+    return SimpleNamespace(type="tool_use", id=call_id, name="read_page", input={"url": url})
+
+
+def text(value):
+    return SimpleNamespace(type="text", text=value)
+
+
+@pytest.fixture
+def live(monkeypatch):
+    sent = []
+    replies = []
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.messages = SimpleNamespace(create=self.create)
+
+        async def create(self, **kwargs):
+            sent.append(kwargs)
+            return replies.pop(0)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    read = []
+
+    async def fake_read(url, allowed):
+        read.append(url)
+        return "Transcripts cost $10." if url == PAGE else None
+
+    monkeypatch.setenv("USE_MOCK_CLAUDE", "false")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setenv("CLAUDE_MODEL", "claude-haiku-5-5")
+    monkeypatch.setattr(claude_service, "AsyncAnthropic", FakeClient)
+    monkeypatch.setattr(page_fetch, "read_page", fake_read)
+    return sent, replies, read
+
+
+def reply(stop_reason, *content):
+    return SimpleNamespace(stop_reason=stop_reason, content=list(content))
+
+
+async def test_claude_can_read_a_page_then_answer(live):
+    sent, replies, read = live
+    replies += [
+        reply("tool_use", tool_call(PAGE)),
+        reply("end_turn", text("Transcripts cost $10 [1].")),
+    ]
+
+    answer = await claude_service.generate_answer("How much is a transcript?", DOCS)
+
+    assert answer == "Transcripts cost $10 [1]."
+    assert read == [PAGE]
+    assert sent[0]["tools"] == [claude_service.READ_PAGE_TOOL]
+    result = sent[1]["messages"][-1]["content"][0]
+    assert result["tool_use_id"] == "toolu_1"
+    assert result["is_error"] is False
+    assert "Transcripts cost $10." in result["content"]
+    assert "document [1]" in result["content"]
+
+
+async def test_a_page_linked_inside_a_document_becomes_its_own_citable_source(live, monkeypatch):
+    from app.services.citations import cited_sources
+
+    sent, replies, read = live
+    forms = "https://registrar.sfsu.edu/forms"
+
+    async def fake_read(url, allowed):
+        return "Form A is due May 1."
+
+    monkeypatch.setattr(page_fetch, "read_page", fake_read)
+    replies += [
+        reply("tool_use", tool_call(forms)),
+        reply("end_turn", text("Form A is due May 1 [2].")),
+    ]
+    documents = [dict(DOCS[0])]
+
+    answer = await claude_service.generate_answer("When is form A due?", documents)
+
+    assert "document [2]" in sent[1]["messages"][-1]["content"][0]["content"]
+    assert cited_sources(answer, documents) == [
+        {"title": "Registrar's Office (linked page)", "url": forms}
+    ]
+
+
+async def test_a_failed_lookup_is_reported_quietly_and_the_answer_still_comes(live):
+    sent, replies, read = live
+    replies += [
+        reply("tool_use", tool_call("https://www.sfsu.edu/blocked")),
+        reply("end_turn", text("Check with the Registrar.")),
+    ]
+
+    assert await claude_service.generate_answer("q", DOCS) == "Check with the Registrar."
+    result = sent[1]["messages"][-1]["content"][0]
+    assert result["is_error"] is True
+    assert result["content"] == claude_service.PAGE_UNAVAILABLE
+
+
+async def test_page_lookups_stop_after_two_rounds(live):
+    sent, replies, read = live
+    replies += [
+        reply("tool_use", tool_call(PAGE, "a")),
+        reply("tool_use", tool_call(PAGE, "b")),
+        reply("tool_use", tool_call(PAGE, "c")),
+        reply("end_turn", text("Final answer.")),
+    ]
+
+    assert await claude_service.generate_answer("q", DOCS) == "Final answer."
+    assert read == [PAGE, PAGE]
+    assert sent[3]["messages"][-1]["content"][0]["is_error"] is True
+    assert len(sent) == 4
+
+
+async def test_no_tool_is_offered_without_links_or_when_switched_off(live, monkeypatch):
+    sent, replies, _ = live
+    replies += [reply("end_turn", text("A")), reply("end_turn", text("B"))]
+
+    await claude_service.generate_answer("q", [])
+    monkeypatch.setenv("PAGE_LOOKUP", "false")
+    await claude_service.generate_answer("q", DOCS)
+
+    assert "tools" not in sent[0]
+    assert "tools" not in sent[1]

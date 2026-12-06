@@ -45,6 +45,12 @@ if [[ ! -x "$VENV/bin/python" ]]; then
 fi
 as_app "$VENV/bin/pip" install --quiet --upgrade pip
 as_app "$VENV/bin/pip" install --quiet -r "$BACKEND/requirements.txt" -r "$BACKEND/requirements-ml.txt"
+
+step "Installing headless Chromium (live page lookups)"
+# System libraries need root; the browser itself goes in the app user's cache.
+# A failure here only disables the browser fallback, so it must not stop the deploy.
+"$VENV/bin/playwright" install-deps chromium >/dev/null || echo "WARN: Chromium system libraries not installed"
+as_app "$VENV/bin/playwright" install chromium >/dev/null || echo "WARN: Chromium not installed"
 echo "Python deps up to date ($(as_app "$VENV/bin/python" --version))"
 
 step "Building frontend"

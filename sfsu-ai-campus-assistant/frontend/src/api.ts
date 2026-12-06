@@ -16,7 +16,10 @@ const UNAVAILABLE = "The assistant is temporarily unavailable. Please try again 
 const INTERRUPTED = "The answer was interrupted. Please try again.";
 
 type StreamEvent =
-  { type: "delta"; text: string } | ({ type: "done" } & ChatResponse) | { type: "error" };
+  | { type: "delta"; text: string }
+  | { type: "reset" }
+  | ({ type: "done" } & ChatResponse)
+  | { type: "error" };
 
 // Reads /api/chat/stream: one JSON object per line. `onText` gets the answer so
 // far each time more arrives; the returned value is the final, complete reply.
@@ -33,6 +36,9 @@ async function readStream(res: Response, onText?: (text: string) => void): Promi
     const event = JSON.parse(line) as StreamEvent;
     if (event.type === "delta") {
       text += event.text;
+      onText?.(text);
+    } else if (event.type === "reset") {
+      text = "";
       onText?.(text);
     } else if (event.type === "done") {
       done = { answer: event.answer, sources: event.sources, location: event.location };

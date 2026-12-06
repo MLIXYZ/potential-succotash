@@ -12,6 +12,7 @@ python-dotenv==1.2.4          # loads backend/.env
 # Answers
 anthropic==2.8.0              # Claude API (app/services/claude_service.py)
 httpx==0.28.1                 # Turnstile check (app/auth.py); also FastAPI's TestClient
+playwright==1.65.3            # headless Chromium for pages curl can't read (app/services/page_browser.py)
 
 # Auth
 bcrypt==5.0.0                 # password hashing (app/auth.py)

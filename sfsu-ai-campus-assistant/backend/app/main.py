@@ -28,11 +28,13 @@ from app.services.citations import (
     strip_citations,
 )
 from app.services.claude_service import (
+    RESET,
     AnswerStream,
     check_config,
     generate_answer,
     standalone_question,
 )
+from app.services import page_browser
 from app.services.places import resolve_places
 from app.services.rag_service import (
     RetrievalError,
@@ -67,6 +69,7 @@ async def lifespan(_: FastAPI):
     yield
     close_auth()
     close_rag()
+    await page_browser.close()
 
 
 app = FastAPI(title="SFSU AI Campus Assistant API", version="0.1.0", lifespan=lifespan)
@@ -185,6 +188,7 @@ def _line(event: dict) -> str:
 # Same answer as /api/chat, sent as it is written: one JSON object per line.
 #   {"type": "delta", "text": ...}   more answer text, citation markers removed
 #   {"type": "done", "answer", "sources", "location"?}   the final /api/chat body
+#   {"type": "reset"}   discard the text so far: Claude paused to read a page
 #   {"type": "error"}   Claude failed part-way
 @app.post("/api/chat/stream")
 async def chat_stream(request: ChatRequest, user: str = Depends(current_user)):
@@ -202,6 +206,11 @@ async def chat_stream(request: ChatRequest, user: str = Depends(current_user)):
         sent = ""
         try:
             async for text in stream.deltas():
+                if text is RESET:
+                    if sent:
+                        yield _line({"type": "reset"})
+                    raw = sent = ""
+                    continue
                 raw += text
                 visible = streamable_text(raw)
                 if len(visible) > len(sent) and visible.startswith(sent):

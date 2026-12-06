@@ -1,7 +1,7 @@
 // Backend contract (backend/app/main.py), requires a signed-in session cookie:
 //   POST /api/chat  { message, history?: [{ role, content }], timezone? }  ->  { answer, sources: [{ title, url }], location? }
 //   POST /api/chat/stream  same request  ->  the same reply as it is written, one JSON object per line:
-//     { type: "delta", text }, then { type: "done", answer, sources, location? }, or { type: "error" }
+//     { type: "delta", text } (or { type: "reset" }: discard the text so far), then { type: "done", answer, sources, location? }, or { type: "error" }
 // `sources` lists only the documents the answer cites. `location` is sent for
 // "where is ..." questions that match a verified campus building.
 

@@ -87,8 +87,10 @@ export default function App() {
     };
     try {
       const data = await sendMessage(text, messages, abortRef.current.signal, (partial) => {
-        setStreaming(true);
-        show({ role: "assistant", text: partial });
+        // Empty means the assistant paused to read a page: back to the dots.
+        setStreaming(partial !== "");
+        if (partial) show({ role: "assistant", text: partial });
+        else setMessages((m) => m.slice(0, index));
       });
       show({
         role: "assistant",
