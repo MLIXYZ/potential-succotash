@@ -9,6 +9,7 @@ import Typography from "@mui/material/Typography";
 import { AuthError, MOCK_AUTH } from "../api";
 import { useAuth } from "./AuthContext";
 import Turnstile from "./Turnstile";
+import { radius } from "../theme";
 
 const TURNSTILE_SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY;
 
@@ -76,7 +77,13 @@ export default function AuthPage() {
           component="form"
           variant="outlined"
           onSubmit={onSubmit}
-          sx={{ p: 4, borderRadius: "16px", display: "flex", flexDirection: "column", gap: 2.25 }}
+          sx={{
+            p: 4,
+            borderRadius: `${radius.card}px`,
+            display: "flex",
+            flexDirection: "column",
+            gap: 2.25,
+          }}
         >
           {MOCK_AUTH && (
             <Alert severity="info" variant="outlined">

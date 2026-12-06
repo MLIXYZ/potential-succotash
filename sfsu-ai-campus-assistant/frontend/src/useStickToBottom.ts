@@ -19,7 +19,6 @@ const reducedMotion = () =>
  * calling scrollToBottom (on send), starts it again.
  */
 export function useStickToBottom<T extends HTMLElement>(smooth: boolean) {
-  const contentRef = useRef<T>(null);
   const pinned = useRef(true);
   const smoothRef = useRef(smooth);
   smoothRef.current = smooth;
@@ -49,15 +48,23 @@ export function useStickToBottom<T extends HTMLElement>(smooth: boolean) {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  useEffect(() => {
-    const content = contentRef.current;
-    if (!content || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      if (pinned.current) scrollToBottom();
-    });
-    observer.observe(content);
-    return () => observer.disconnect();
-  }, [scrollToBottom]);
+  // A callback ref, not an effect on mount: the conversation isn't on the page
+  // until the first question (the start screen shows instead), so watching
+  // has to start whenever the element appears, and stop when it goes.
+  const observer = useRef<ResizeObserver | null>(null);
+  const contentRef = useCallback(
+    (content: T | null) => {
+      observer.current?.disconnect();
+      observer.current = null;
+      if (!content || typeof ResizeObserver === "undefined") return;
+      observer.current = new ResizeObserver(() => {
+        if (pinned.current) scrollToBottom();
+      });
+      observer.current.observe(content);
+    },
+    [scrollToBottom],
+  );
+  useEffect(() => () => observer.current?.disconnect(), []);
 
   return { contentRef, scrollToBottom };
 }

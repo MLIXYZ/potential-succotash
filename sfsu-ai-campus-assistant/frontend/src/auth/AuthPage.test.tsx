@@ -36,7 +36,7 @@ function renderAt(path: string) {
   );
 }
 
-const CHAT_HEADING = "Ask anything about SFSU";
+const CHAT_HEADING = "What would you like to know about SFSU?";
 
 // The labels carry a required-field asterisk, so match by prefix.
 async function fillForm(email: string, password: string) {

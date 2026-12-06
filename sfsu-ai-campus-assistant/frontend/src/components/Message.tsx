@@ -1,4 +1,5 @@
 import { useState } from "react";
+import Box from "@mui/material/Box";
 import ButtonBase from "@mui/material/ButtonBase";
 import Chip from "@mui/material/Chip";
 import Collapse from "@mui/material/Collapse";
@@ -6,7 +7,14 @@ import Link from "@mui/material/Link";
 import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
+import CheckCircleRounded from "@mui/icons-material/CheckCircleRounded";
+import ExpandMoreRounded from "@mui/icons-material/ExpandMoreRounded";
+import LinkRounded from "@mui/icons-material/LinkRounded";
+import ManageSearchRounded from "@mui/icons-material/ManageSearchRounded";
+import RemoveCircleOutlineRounded from "@mui/icons-material/RemoveCircleOutlineRounded";
+import { radius } from "../theme";
 import AnswerMarkdown from "./AnswerMarkdown";
+import { iconBadge, lookupIcon } from "./lookupIcons";
 import MapCard from "./MapCard";
 import type { ChatMessage, LookupStep } from "../types";
 
@@ -22,56 +30,52 @@ const bubble = {
   overflowWrap: "anywhere",
 };
 
-// What the assistant looked up for this answer, folded away by default.
+// What the assistant looked up for this answer, folded away by default: a
+// full-width bar that opens into the list, one icon per kind of lookup.
 function LookupHistory({ steps }: { steps: LookupStep[] }) {
   const [open, setOpen] = useState(false);
   const count = steps.length === 1 ? "1 lookup" : `${steps.length} lookups`;
 
   return (
-    <div>
+    <Paper variant="outlined" sx={{ borderRadius: `${radius.card}px`, overflow: "hidden" }}>
       <ButtonBase
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        sx={{ gap: 0.75, px: 1, py: 0.5, borderRadius: 2, color: "text.secondary" }}
+        sx={{
+          width: "100%",
+          justifyContent: "flex-start",
+          gap: 1,
+          px: 2,
+          py: 1,
+          color: "text.secondary",
+          "&:hover, &.Mui-focusVisible": { bgcolor: "#F6F4FA" },
+        }}
       >
-        <Typography variant="body2">Used {count}</Typography>
-        <Typography
-          component="span"
+        <ManageSearchRounded fontSize="small" color="primary" />
+        <Typography variant="body2" sx={{ flex: "1 1 auto", textAlign: "left" }}>
+          Used {count}
+        </Typography>
+        <ExpandMoreRounded
           aria-hidden
           sx={{
-            fontSize: 12,
             transition: "transform 0.15s",
             transform: open ? "rotate(180deg)" : "none",
             "@media (prefers-reduced-motion: reduce)": { transition: "none" },
           }}
-        >
-          ▾
-        </Typography>
+        />
       </ButtonBase>
       <Collapse in={open} unmountOnExit>
-        <Stack
-          component="ol"
-          spacing={0.5}
-          sx={{ listStyle: "none", m: 0, mt: 0.5, pl: 1.5, borderLeft: 2, borderColor: "divider" }}
-        >
+        <Stack component="ol" spacing={1} sx={{ listStyle: "none", m: 0, px: 2, pt: 0.5, pb: 1.5 }}>
           {steps.map((step, i) => (
             <Stack
               key={i}
               component="li"
               direction="row"
-              spacing={1}
-              sx={{ alignItems: "baseline", overflowWrap: "anywhere" }}
+              spacing={1.5}
+              sx={{ alignItems: "center", overflowWrap: "anywhere" }}
             >
-              <Typography
-                component="span"
-                variant="body2"
-                color={step.ok ? "success.main" : "text.disabled"}
-                aria-label={step.ok ? "Worked" : "Nothing found"}
-                sx={{ width: 14, flexShrink: 0, textAlign: "center" }}
-              >
-                {step.ok ? "✓" : "–"}
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
+              <Box sx={iconBadge}>{lookupIcon(step.label)}</Box>
+              <Typography variant="body2" color="text.secondary" sx={{ flex: "1 1 auto" }}>
                 {step.url && isWebUrl(step.url) ? (
                   <Link href={step.url} target="_blank" rel="noopener noreferrer" color="inherit">
                     {step.label}
@@ -81,11 +85,20 @@ function LookupHistory({ steps }: { steps: LookupStep[] }) {
                 )}
                 {!step.ok && " (nothing usable came back)"}
               </Typography>
+              {step.ok ? (
+                <CheckCircleRounded fontSize="small" color="success" aria-label="Worked" />
+              ) : (
+                <RemoveCircleOutlineRounded
+                  fontSize="small"
+                  sx={{ color: "text.disabled" }}
+                  aria-label="Nothing found"
+                />
+              )}
             </Stack>
           ))}
         </Stack>
       </Collapse>
-    </div>
+    </Paper>
   );
 }
 
@@ -99,7 +112,7 @@ export default function Message({ message }: { message: ChatMessage }) {
           maxWidth: { xs: "100%", sm: "80%" },
           bgcolor: "primary.main",
           color: "primary.contrastText",
-          borderRadius: "16px 16px 4px 16px",
+          borderRadius: `${radius.card}px ${radius.card}px ${radius.tail}px ${radius.card}px`,
         }}
       >
         {message.text}
@@ -122,7 +135,7 @@ export default function Message({ message }: { message: ChatMessage }) {
           lineHeight: 1.6,
           // Markdown makes its own paragraphs and line breaks.
           whiteSpace: "normal",
-          borderRadius: "16px 16px 16px 4px",
+          borderRadius: `${radius.card}px ${radius.card}px ${radius.card}px ${radius.tail}px`,
         }}
       >
         <AnswerMarkdown text={message.text} />
@@ -143,6 +156,7 @@ export default function Message({ message }: { message: ChatMessage }) {
               href={s.url}
               target="_blank"
               rel="noopener noreferrer"
+              icon={<LinkRounded />}
               clickable
               size="small"
             />

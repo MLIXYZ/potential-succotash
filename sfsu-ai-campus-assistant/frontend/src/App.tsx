@@ -10,12 +10,21 @@ import Stack from "@mui/material/Stack";
 import Toolbar from "@mui/material/Toolbar";
 import Typography from "@mui/material/Typography";
 import { keyframes } from "@mui/material/styles";
+import CheckCircleRounded from "@mui/icons-material/CheckCircleRounded";
+import LogoutRounded from "@mui/icons-material/LogoutRounded";
+import ManageSearchRounded from "@mui/icons-material/ManageSearchRounded";
 import { sendMessage, ChatError, isAbort } from "./api";
 import { useAuth } from "./auth/AuthContext";
 import Message from "./components/Message";
 import Composer from "./components/Composer";
+import { iconBadge, lookupIcon } from "./components/lookupIcons";
+import StartScreen from "./components/StartScreen";
 import type { ChatMessage } from "./types";
 import { useStickToBottom } from "./useStickToBottom";
+import { radius } from "./theme";
+
+// Same corners as an answer bubble: the tail points at the assistant.
+const answerCorners = `${radius.card}px ${radius.card}px ${radius.card}px ${radius.tail}px`;
 
 const pulse = keyframes`
   0%, 80%, 100% { opacity: 0.3; }
@@ -34,7 +43,7 @@ function TypingIndicator() {
         display: "inline-flex",
         gap: "5px",
         p: 2,
-        borderRadius: "16px 16px 16px 4px",
+        borderRadius: answerCorners,
       }}
     >
       {[0, 0.15, 0.3].map((delay) => (
@@ -60,8 +69,9 @@ const shimmer = keyframes`
   100% { background-position: -100% 0; }
 `;
 
-// Lookups in progress, like the dots but saying what is happening: finished
-// steps get a check, the current one a spinner and a moving highlight.
+// Lookups in progress, like the dots but saying what is happening: each
+// step gets an icon for its kind, finished ones a check, the current one a
+// spinner and a moving highlight. As wide as an answer, so labels fit.
 function Steps({ steps }: { steps: string[] }) {
   return (
     <Paper
@@ -70,29 +80,29 @@ function Steps({ steps }: { steps: string[] }) {
       aria-label="Assistant is looking something up"
       sx={{
         alignSelf: "flex-start",
-        maxWidth: "100%",
+        width: "100%",
+        maxWidth: { sm: "90%" },
         px: 2,
         py: 1.5,
-        borderRadius: "16px 16px 16px 4px",
+        borderRadius: answerCorners,
       }}
     >
-      <Stack spacing={0.75}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1 }}>
+        <ManageSearchRounded fontSize="small" color="primary" />
+        <Typography variant="body2" sx={{ fontWeight: 600, color: "text.primary" }}>
+          Looking things up
+        </Typography>
+      </Stack>
+      <Stack spacing={1}>
         {steps.map((step, i) => {
           const current = i === steps.length - 1;
           return (
-            <Stack key={i} direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
-              <Box sx={{ width: 16, display: "flex", justifyContent: "center", flexShrink: 0 }}>
-                {current ? (
-                  <CircularProgress size={14} thickness={5} />
-                ) : (
-                  <Typography component="span" color="success.main" sx={{ fontSize: 14 }}>
-                    ✓
-                  </Typography>
-                )}
-              </Box>
+            <Stack key={i} direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+              <Box sx={iconBadge}>{lookupIcon(step)}</Box>
               <Typography
                 variant="body2"
                 sx={{
+                  flex: "1 1 auto",
                   overflowWrap: "anywhere",
                   color: "text.secondary",
                   ...(current && {
@@ -113,6 +123,13 @@ function Steps({ steps }: { steps: string[] }) {
               >
                 {step}
               </Typography>
+              <Box sx={{ width: 20, display: "flex", justifyContent: "center", flexShrink: 0 }}>
+                {current ? (
+                  <CircularProgress size={16} thickness={5} aria-label="In progress" />
+                ) : (
+                  <CheckCircleRounded fontSize="small" color="success" aria-label="Done" />
+                )}
+              </Box>
             </Stack>
           );
         })}
@@ -120,6 +137,16 @@ function Steps({ steps }: { steps: string[] }) {
     </Paper>
   );
 }
+
+// Read by screen readers, not drawn on screen.
+const visuallyHidden = {
+  position: "absolute",
+  width: "1px",
+  height: "1px",
+  overflow: "hidden",
+  clip: "rect(0 0 0 0)",
+  whiteSpace: "nowrap",
+} as const;
 
 export default function App() {
   const { user, signOut } = useAuth();
@@ -131,6 +158,9 @@ export default function App() {
   const [error, setError] = useState("");
   const abortRef = useRef<AbortController | null>(null);
   // Smooth scrolling can't keep up with text arriving many times a second.
+  // The finished answer, read out by screen readers (the visible text streams
+  // in piece by piece, which would be noisy to announce).
+  const [announcement, setAnnouncement] = useState("");
   const { contentRef, scrollToBottom } = useStickToBottom<HTMLDivElement>(!streaming);
 
   // Cancel any in-flight request if the page unmounts.
@@ -141,6 +171,7 @@ export default function App() {
     // reader had scrolled up.
     scrollToBottom();
     setError("");
+    setAnnouncement("");
     setMessages((m) => [...m, { role: "user", text }]);
     setLoading(true);
 
@@ -173,6 +204,7 @@ export default function App() {
         location: data.location,
         steps: data.steps,
       });
+      setAnnouncement(`Answer: ${data.answer}`);
     } catch (err) {
       if (isAbort(err)) return;
       // Half an answer is worse than none: drop it and show the error.
@@ -197,7 +229,7 @@ export default function App() {
               <Typography component="span" sx={{ mr: 2, display: { xs: "none", sm: "block" } }}>
                 {user.email}
               </Typography>
-              <Button color="inherit" onClick={() => void signOut()}>
+              <Button color="inherit" startIcon={<LogoutRounded />} onClick={() => void signOut()}>
                 Sign out
               </Button>
             </>
@@ -205,38 +237,51 @@ export default function App() {
         </Toolbar>
       </AppBar>
 
-      <Container
-        component="main"
-        maxWidth="md"
-        sx={{ flex: "1 1 auto", py: { xs: 2.5, sm: 4 }, px: { xs: 2, sm: 3 } }}
-      >
-        <Stack ref={contentRef} spacing={3.5}>
-          {messages.length === 0 && (
-            <Box sx={{ textAlign: "center", py: 6 }}>
-              <Typography variant="h1" color="primary" gutterBottom>
-                Ask anything about SFSU
-              </Typography>
-              <Typography color="text.secondary">
-                Deadlines, buildings, advising, financial aid, and more.
-              </Typography>
-            </Box>
-          )}
+      {/* A new chat starts with the question box in the middle of the page;
+          after the first question it moves to the bottom, as usual. */}
+      {messages.length === 0 && !loading && !error ? (
+        <Container
+          component="main"
+          maxWidth="md"
+          sx={{ flex: "1 1 auto", display: "flex", px: { xs: 2, sm: 3 } }}
+        >
+          <StartScreen onSend={handleSend} disabled={loading} />
+        </Container>
+      ) : (
+        <>
+          <Container
+            component="main"
+            maxWidth="md"
+            sx={{ flex: "1 1 auto", py: { xs: 2.5, sm: 4 }, px: { xs: 2, sm: 3 } }}
+          >
+            <Typography component="h1" sx={visuallyHidden}>
+              Conversation
+            </Typography>
+            <Stack ref={contentRef} spacing={3.5}>
+              {messages.map((m, i) => (
+                <Message key={i} message={m} />
+              ))}
 
-          {messages.map((m, i) => (
-            <Message key={i} message={m} />
-          ))}
+              {loading &&
+                !streaming &&
+                (steps.length ? <Steps steps={steps} /> : <TypingIndicator />)}
 
-          {loading && !streaming && (steps.length ? <Steps steps={steps} /> : <TypingIndicator />)}
+              {error && (
+                <Alert severity="error" variant="outlined" sx={{ alignSelf: "flex-start" }}>
+                  {error}
+                </Alert>
+              )}
+            </Stack>
+          </Container>
 
-          {error && (
-            <Alert severity="error" variant="outlined" sx={{ alignSelf: "flex-start" }}>
-              {error}
-            </Alert>
-          )}
-        </Stack>
-      </Container>
-
-      <Composer onSend={handleSend} disabled={loading} />
+          {/* Mounts as the start screen leaves, so the cursor stays in a
+              question box instead of falling back to the top of the page. */}
+          <Composer onSend={handleSend} disabled={loading} autoFocus />
+        </>
+      )}
+      <Box aria-live="polite" sx={visuallyHidden}>
+        {announcement}
+      </Box>
     </Box>
   );
 }

@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
 import { act, render } from "@testing-library/react";
 import { useStickToBottom } from "./useStickToBottom";
 
 // jsdom has no layout: fake the page's scroll measurements and the observer.
 const page = { scrollHeight: 2000, clientHeight: 500, scrollTop: 0 };
 let resized: () => void = () => {};
+// Every element an observer is watching, and the callback that fires for it.
+const watched = new Map<Element, () => void>();
 
 function Harness({ onReady }: { onReady: (scroll: () => void) => void }) {
   const { contentRef, scrollToBottom } = useStickToBottom<HTMLDivElement>(true);
@@ -32,17 +35,24 @@ describe("useStickToBottom", () => {
     vi.stubGlobal(
       "ResizeObserver",
       class {
+        cb: () => void;
         constructor(cb: () => void) {
+          this.cb = cb;
           resized = cb;
         }
-        observe() {}
-        disconnect() {}
+        observe(el: Element) {
+          watched.set(el, this.cb);
+        }
+        disconnect() {
+          for (const [el, cb] of watched) if (cb === this.cb) watched.delete(el);
+        }
       },
     );
     render(<Harness onReady={(fn) => (scrollToBottom = fn)} />);
   });
 
   afterEach(() => {
+    watched.clear();
     vi.unstubAllGlobals();
   });
 
@@ -76,5 +86,24 @@ describe("useStickToBottom", () => {
     scrollSpy.mockClear();
     act(() => resized());
     expect(scrollSpy).toHaveBeenCalled();
+  });
+
+  it("follows content that appears after the page loads, like the chat after the start screen", () => {
+    let show: (on: boolean) => void = () => {};
+    function Later() {
+      const { contentRef } = useStickToBottom<HTMLDivElement>(true);
+      const [on, setOn] = useState(false);
+      show = setOn;
+      return on ? <div data-testid="later" ref={contentRef} /> : null;
+    }
+    const { getByTestId } = render(<Later />);
+    act(() => show(true));
+
+    const grew = watched.get(getByTestId("later"));
+    expect(grew).toBeDefined();
+    scrollSpy.mockClear();
+    page.scrollHeight = 2600;
+    act(() => grew?.());
+    expect(scrollSpy).toHaveBeenLastCalledWith({ top: 2600, behavior: "smooth" });
   });
 });

@@ -20,6 +20,31 @@ describe("App", () => {
     sendMessage.mockReset();
   });
 
+  it("starts with a greeting and ideas, then moves to the conversation", async () => {
+    sendMessage.mockResolvedValue({ answer: "The library is open." });
+    render(<App />);
+
+    expect(screen.getByRole("heading", { level: 1, name: /^Good / })).toBeInTheDocument();
+    const [idea] = screen.getAllByRole("button", { name: /\?$/ });
+    const question = idea.textContent ?? "";
+    await userEvent.click(idea);
+
+    expect(sendMessage).toHaveBeenCalledWith(
+      question,
+      [],
+      expect.any(AbortSignal),
+      expect.any(Function),
+      expect.any(Function),
+    );
+    expect(await screen.findByText("The library is open.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /^Good / })).not.toBeInTheDocument();
+    expect(screen.getByText(/AI answers/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Ask a question")).toHaveFocus();
+    expect(document.querySelector("[aria-live=polite]")).toHaveTextContent(
+      "Answer: The library is open.",
+    );
+  });
+
   it("shows the question, then the answer with its sources", async () => {
     sendMessage.mockResolvedValue({
       answer: "The library is open.",

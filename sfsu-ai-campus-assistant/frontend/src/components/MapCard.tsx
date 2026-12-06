@@ -3,11 +3,13 @@ import type { CSSProperties } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import Button from "@mui/material/Button";
+import OpenInNewRounded from "@mui/icons-material/OpenInNewRounded";
+import PlaceRounded from "@mui/icons-material/PlaceRounded";
 import Card from "@mui/material/Card";
 import CardActions from "@mui/material/CardActions";
 import Link from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
-import { brand } from "../theme";
+import { brand, radius } from "../theme";
 import type { MapLocation, MapPoint } from "../types";
 
 // Shown only when the backend sends `location: { name, mapQuery }`.
@@ -161,7 +163,7 @@ export default function MapCard({ location }: { location: MapLocation }) {
   const route = location.points && location.points.length >= 2 ? location.points : null;
 
   return (
-    <Card variant="outlined" sx={{ borderRadius: 4 }}>
+    <Card variant="outlined" sx={{ borderRadius: `${radius.card}px` }}>
       {route ? (
         <RouteMap points={route} name={location.name} />
       ) : point ? (
@@ -173,7 +175,10 @@ export default function MapCard({ location }: { location: MapLocation }) {
         sx={{ flexWrap: "wrap", justifyContent: "space-between", gap: 1.5, px: 2, py: 1.5 }}
       >
         <div>
-          <Typography sx={{ fontWeight: 600 }}>{location.name}</Typography>
+          <Typography sx={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 0.5 }}>
+            <PlaceRounded fontSize="small" color="primary" aria-hidden />
+            {location.name}
+          </Typography>
           {route && location.distanceMeters !== undefined && (
             <Typography variant="body2" color="text.secondary">
               {distanceLabel(location.distanceMeters)}
@@ -194,6 +199,7 @@ export default function MapCard({ location }: { location: MapLocation }) {
         </div>
         <Button
           variant="outlined"
+          endIcon={<OpenInNewRounded />}
           href={`https://www.openstreetmap.org/search?query=${encodeURIComponent(query)}`}
           target="_blank"
           rel="noopener noreferrer"

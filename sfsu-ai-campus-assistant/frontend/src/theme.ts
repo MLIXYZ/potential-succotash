@@ -13,6 +13,14 @@ export const brand = {
   error: "#B3261E", // palette has no red that passes contrast on white
 } as const;
 
+// One scale for corners, so they match across the app:
+// - control: buttons, text fields, list rows
+// - card: cards, panels and chat bubbles
+// - tail: the corner of a bubble that points at whoever said it
+// A rounded shape inside another with a small gap follows
+// outer radius = inner radius + padding, so the two curves stay parallel.
+export const radius = { control: 12, card: 16, tail: 4 } as const;
+
 const theme = createTheme({
   palette: {
     primary: { main: brand.purple, light: brand.purple2, contrastText: "#FFFFFF" },
@@ -28,7 +36,8 @@ const theme = createTheme({
     h1: { fontSize: 30, fontWeight: 600, letterSpacing: "-0.02em" },
     button: { textTransform: "none", fontWeight: 500 },
   },
-  shape: { borderRadius: 12 },
+  // Controls (buttons, fields, list rows) use this 12px; see `radius` below.
+  shape: { borderRadius: radius.control },
   components: {
     MuiAppBar: { defaultProps: { elevation: 0 } },
     MuiPaper: { defaultProps: { elevation: 0 } },
