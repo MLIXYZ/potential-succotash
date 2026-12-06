@@ -4,7 +4,7 @@ import logging
 import os
 import re
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote_plus, urljoin, urlsplit
 
 from app.services import page_browser
 
@@ -17,6 +17,14 @@ MAX_TEXT_CHARS = 6000
 CACHE_SECONDS = 3600
 CACHE_ENTRIES = 200
 MAX_URLS = 20
+MAX_LINKS = 40
+MAX_LABEL_CHARS = 80
+MAX_ALLOWED = 200
+MAX_QUERY_CHARS = 100
+SEARCH_URLS = {
+    "www": "https://www.sfsu.edu/search?search={}",
+    "bulletin": "https://bulletin.sfsu.edu/search/?search={}",
+}
 
 BROWSER_HEADERS = {
     "User-Agent": (
@@ -34,12 +42,13 @@ _DROPPED = re.compile(
 )
 _MAIN = re.compile(r"<main\b.*?</main\s*>", re.IGNORECASE | re.DOTALL)
 _BREAK = re.compile(r"<(br|/p|/div|/li|/tr|/h[1-6]|/section|/article)\b[^>]*>", re.IGNORECASE)
+_ANCHOR = re.compile(r'<a\b[^>]*?href="([^"#][^"]*)"[^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL)
 _TAG = re.compile(r"<[^>]+>")
 _CHALLENGE = ("just a moment...", "attention required", "enable javascript and cookies")
 
 _TRAILER = "\\n%{http_code}\\t%{url_effective}\\t%{content_type}"
 
-_cache: dict[str, tuple[float, str | None]] = {}
+_cache: dict[str, tuple[float, tuple[str, list] | None]] = {}
 
 
 def enabled() -> bool:
@@ -77,6 +86,21 @@ def page_text(markup: str) -> str:
     body = _TAG.sub(" ", _BREAK.sub("\n", body))
     lines = (re.sub(r"[ \t\xa0]+", " ", line).strip() for line in html.unescape(body).splitlines())
     return "\n".join(line for line in lines if line)[:MAX_TEXT_CHARS]
+
+
+def page_links(markup: str, base_url: str) -> list[tuple[str, str]]:
+    main = _MAIN.search(markup)
+    body = _DROPPED.sub(" ", main.group(0) if main else markup)
+    here = base_url.split("#")[0]
+    links: dict[str, str] = {}
+    for href, label in _ANCHOR.findall(body):
+        url = urljoin(base_url, html.unescape(href)).split("#")[0]
+        label = re.sub(r"\s+", " ", html.unescape(_TAG.sub(" ", label))).strip()
+        if label and url != here and url not in links and is_allowed(url):
+            links[url] = label[:MAX_LABEL_CHARS]
+        if len(links) >= MAX_LINKS:
+            break
+    return [(label, url) for url, label in links.items()]
 
 
 def _curl_command(url: str) -> list[str]:
@@ -118,7 +142,7 @@ def _blocked(fetched: tuple[int, str, str, str] | None) -> bool:
     return fetched is not None and (fetched[0] in (403, 503) or _challenged(fetched[3]))
 
 
-def _usable(fetched: tuple[int, str, str, str] | None) -> str | None:
+def _usable(fetched: tuple[int, str, str, str] | None) -> tuple[str, list] | None:
     if fetched is None:
         return None
     status, final_url, content_type, markup = fetched
@@ -126,31 +150,53 @@ def _usable(fetched: tuple[int, str, str, str] | None) -> str | None:
         return None
     if _challenged(markup):
         return None
-    return page_text(markup) or None
+    text = page_text(markup)
+    return (text, page_links(markup, final_url)) if text else None
 
 
-async def _download(url: str) -> str | None:
-    fetched = await _fetch(url)
-    if _blocked(fetched) and page_browser.enabled():
-        fetched = await page_browser.fetch(url)
+async def _download(url: str, rendered: bool = False) -> tuple[str, list] | None:
+    fetched = None if rendered else await _fetch(url)
+    if (rendered or _blocked(fetched)) and page_browser.enabled():
+        fetched = await page_browser.fetch(url, wait_idle=rendered)
     return _usable(fetched)
+
+
+async def _open(url: str, allowed: list[str], rendered: bool = False) -> str | None:
+    cached = _cache.get(url)
+    if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
+        page = cached[1]
+    else:
+        try:
+            page = await _download(url, rendered)
+        except (OSError, ValueError):
+            logger.info("Page lookup failed for %s", url)
+            page = None
+        if len(_cache) >= CACHE_ENTRIES:
+            _cache.pop(next(iter(_cache)))
+        _cache[url] = (time.monotonic(), page)
+    if page is None:
+        return None
+    text, links = page
+    for _, link in links:
+        if link not in allowed and len(allowed) < MAX_ALLOWED:
+            allowed.append(link)
+    if not links:
+        return text
+    listed = "\n".join(f"- {label}: {link}" for label, link in links)
+    return f"{text}\n\nLinks on this page:\n{listed}"
 
 
 async def read_page(url: str, allowed: list[str]) -> str | None:
     if url not in allowed or not is_allowed(url):
         return None
-    cached = _cache.get(url)
-    if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
-        return cached[1]
-    try:
-        text = await _download(url)
-    except (OSError, ValueError):
-        logger.info("Page lookup failed for %s", url)
-        text = None
-    if len(_cache) >= CACHE_ENTRIES:
-        _cache.pop(next(iter(_cache)))
-    _cache[url] = (time.monotonic(), text)
-    return text
+    return await _open(url, allowed)
+
+
+async def search(query: str, site: str, allowed: list[str]) -> str | None:
+    query = " ".join(query.split())[:MAX_QUERY_CHARS]
+    if not query or site not in SEARCH_URLS:
+        return None
+    return await _open(SEARCH_URLS[site].format(quote_plus(query)), allowed, site == "www")
 
 
 async def _check(urls: list[str]) -> None:
@@ -164,14 +210,16 @@ async def _check(urls: list[str]) -> None:
         if _blocked(fetched) and page_browser.enabled():
             fetched = await page_browser.fetch(url)
             via = "browser"
-        text = _usable(fetched)
+        page = _usable(fetched)
+        text = page[0] if page else None
         seconds = time.monotonic() - started
         if text is None:
             status = fetched[0] if fetched else "no response"
             print(f"FAILED   {url}  via {via}, {status}, {seconds:.1f}s")
         else:
             preview = " | ".join(text.splitlines()[:4])[:200]
-            print(f"OK       {url}  via {via}, {len(text)} chars, {seconds:.1f}s")
+            print(f"OK       {url}  via {via}, {len(text)} chars, "
+                  f"{len(page[1])} links, {seconds:.1f}s")
             print(f"         {preview}")
     await page_browser.close()
 

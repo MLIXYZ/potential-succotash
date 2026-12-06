@@ -5,6 +5,7 @@ import os
 logger = logging.getLogger(__name__)
 
 NAVIGATION_TIMEOUT_MS = 15000
+IDLE_TIMEOUT_MS = 8000
 CHALLENGE_WAIT_SECONDS = 12.0
 POLL_SECONDS = 0.5
 MAX_CONCURRENT_PAGES = 2
@@ -84,7 +85,7 @@ async def _settled_markup(page) -> str | None:
     return None
 
 
-async def fetch(url: str) -> tuple[int, str, str, str] | None:
+async def fetch(url: str, wait_idle: bool = False) -> tuple[int, str, str, str] | None:
     if not enabled():
         return None
     context = await _ready()
@@ -97,6 +98,11 @@ async def fetch(url: str) -> tuple[int, str, str, str] | None:
         try:
             page = await context.new_page()
             await page.goto(url, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
+            if wait_idle:
+                try:
+                    await page.wait_for_load_state("networkidle", timeout=IDLE_TIMEOUT_MS)
+                except Error:
+                    pass
             markup = await _settled_markup(page)
             if markup is None:
                 return None
