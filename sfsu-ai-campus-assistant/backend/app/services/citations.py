@@ -199,28 +199,61 @@ def _distance_buildings(
     return distinct[:_MAX_DISTANCE_BUILDINGS]
 
 
+def has_distance_intent(question: str) -> bool:
+    return bool(_DISTANCE_INTENT.search(question))
+
+
+def building_points(
+    question: str,
+    documents: list[dict],
+    coordinates: dict[str, tuple[float, float]] | None,
+    aliases: dict[str, str] | None = None,
+) -> list[dict]:
+    return [
+        {"name": name, "lat": coordinates[name][0], "lon": coordinates[name][1]}
+        for name in _distance_buildings(question, documents, coordinates, aliases)
+    ]
+
+
+def _format_distance(meters: float) -> str:
+    miles = meters / _METERS_PER_MILE
+    if meters >= 1000:
+        return f"about {meters / 1000:.1f} km ({miles:.1f} mi)"
+    return f"about {round(meters, -1):.0f} m ({miles:.2f} mi)"
+
+
+def _meters_between(a: dict, b: dict) -> float:
+    return _haversine_m((a["lat"], a["lon"]), (b["lat"], b["lon"]))
+
+
+def distance_lines(points: list[dict]) -> list[str]:
+    return [
+        f"{a['name']} to {b['name']}: {_format_distance(_meters_between(a, b))} in a straight line"
+        for a, b in combinations(points, 2)
+    ]
+
+
+def points_location(points: list[dict]) -> dict | None:
+    if len(points) < 2:
+        return None
+    a, b = points[:2]
+    return {
+        "name": f"{a['name']} to {b['name']}",
+        "mapQuery": f"{a['name']}, {CAMPUS_MAP_SUFFIX}",
+        "lat": a["lat"],
+        "lon": a["lon"],
+        "points": [a, b],
+        "distanceMeters": round(_meters_between(a, b)),
+    }
+
+
 def distance_location(
     question: str,
     documents: list[dict],
     coordinates: dict[str, tuple[float, float]] | None,
     aliases: dict[str, str] | None = None,
 ) -> dict | None:
-    located = _distance_buildings(question, documents, coordinates, aliases)
-    if len(located) < 2:
-        return None
-    a, b = located[:2]
-    points = [
-        {"name": name, "lat": coordinates[name][0], "lon": coordinates[name][1]}
-        for name in (a, b)
-    ]
-    return {
-        "name": f"{a} to {b}",
-        "mapQuery": f"{a}, {CAMPUS_MAP_SUFFIX}",
-        "lat": points[0]["lat"],
-        "lon": points[0]["lon"],
-        "points": points,
-        "distanceMeters": round(_haversine_m(coordinates[a], coordinates[b])),
-    }
+    return points_location(building_points(question, documents, coordinates, aliases))
 
 
 def building_distances(
@@ -229,12 +262,4 @@ def building_distances(
     coordinates: dict[str, tuple[float, float]] | None,
     aliases: dict[str, str] | None = None,
 ) -> list[str]:
-    located = _distance_buildings(question, documents, coordinates, aliases)
-    lines = []
-    for a, b in combinations(located, 2):
-        meters = _haversine_m(coordinates[a], coordinates[b])
-        lines.append(
-            f"{a} to {b}: about {round(meters, -1):.0f} m "
-            f"({meters / _METERS_PER_MILE:.2f} mi) in a straight line"
-        )
-    return lines
+    return distance_lines(building_points(question, documents, coordinates, aliases))

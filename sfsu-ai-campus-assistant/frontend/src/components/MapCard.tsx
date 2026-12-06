@@ -104,6 +104,10 @@ function RouteMap({ points, name }: { points: MapPoint[]; name: string }) {
 }
 
 function distanceLabel(meters: number): string {
+  const miles = meters / METERS_PER_MILE;
+  if (meters >= 1000) {
+    return `About ${(meters / 1000).toFixed(1)} km (${miles.toFixed(1)} mi) in a straight line`;
+  }
   const rounded = Math.round(meters / 10) * 10;
   return `About ${rounded} m (${(meters / METERS_PER_MILE).toFixed(2)} mi) in a straight line`;
 }

@@ -15,14 +15,17 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.auth import close_auth, current_user, init_auth
 from app.auth import router as auth_router
 from app.services.citations import (
-    building_distances,
+    building_points,
     cited_sources,
-    distance_location,
+    distance_lines,
     find_location,
     group_by_source,
+    has_distance_intent,
+    points_location,
     strip_citations,
 )
 from app.services.claude_service import check_config, generate_answer, standalone_question
+from app.services.places import resolve_places
 from app.services.rag_service import (
     RetrievalError,
     building_aliases,
@@ -102,6 +105,7 @@ async def chat(request: ChatRequest, user: str = Depends(current_user)):
 
     history = [turn.model_dump() for turn in request.history]
     search_question = question
+    points: list[dict] = []
 
     try:
         search_question = await standalone_question(question, history)
@@ -110,9 +114,14 @@ async def chat(request: ChatRequest, user: str = Depends(current_user)):
         documents = group_by_source(await retrieve_documents(search_question))
 
         # Step 2: Generate answer using Claude
-        distances = building_distances(
+        points = building_points(
             search_question, documents, building_coordinates(), building_aliases()
         )
+        if len(points) < 2 and has_distance_intent(search_question):
+            points = await resolve_places(
+                search_question, building_coordinates(), building_aliases()
+            ) or points
+        distances = distance_lines(points)
         extra = {"distances": distances} if distances else {}
         answer = await generate_answer(question, documents, request.timezone, history, **extra)
 
@@ -125,9 +134,9 @@ async def chat(request: ChatRequest, user: str = Depends(current_user)):
     # Step 3: Send the answer with only the sources it cites. The [n] markers
     # pick the sources and map pin, then come out of the text students read.
     response = {"answer": strip_citations(answer), "sources": cited_sources(answer, documents)}
-    location = distance_location(
-        search_question, documents, building_coordinates(), building_aliases()
-    ) or find_location(search_question, answer, documents, building_coordinates())
+    location = points_location(points) or find_location(
+        search_question, answer, documents, building_coordinates()
+    )
     if location:
         response["location"] = location
     return response
