@@ -28,8 +28,15 @@ _STOPWORDS = frozenset(
 CAMPUS_MAP_SUFFIX = "San Francisco"
 
 
+# A marker plus the spaces before it, so "December 18 [1]." becomes
+# "December 18." Not "[1](url)": that's a Markdown link, not a citation.
+_CITATION_WITH_SPACE = re.compile(r"[ \t]*\[\d+(?:\s*,\s*\d+)*\](?!\()")
+
+
 def strip_citations(text: str) -> str:
-    return _CITATION.sub("", text).strip()
+    """The answer as students see it: no [n] markers. Sources and the map are
+    worked out from the markers first, so they still show."""
+    return _CITATION_WITH_SPACE.sub("", text).strip()
 
 
 def group_by_source(chunks: list[dict]) -> list[dict]:

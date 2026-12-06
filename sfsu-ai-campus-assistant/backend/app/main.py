@@ -14,7 +14,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.auth import close_auth, current_user, init_auth
 from app.auth import router as auth_router
-from app.services.citations import cited_sources, find_location, group_by_source
+from app.services.citations import (
+    cited_sources,
+    find_location,
+    group_by_source,
+    strip_citations,
+)
 from app.services.claude_service import check_config, generate_answer, standalone_question
 from app.services.rag_service import (
     RetrievalError,
@@ -110,8 +115,9 @@ async def chat(request: ChatRequest, user: str = Depends(current_user)):
             status_code=502, detail="An AI service is temporarily unavailable"
         )
 
-    # Step 3: Send the answer with only the sources it cites
-    response = {"answer": answer, "sources": cited_sources(answer, documents)}
+    # Step 3: Send the answer with only the sources it cites. The [n] markers
+    # pick the sources and map pin, then come out of the text students read.
+    response = {"answer": strip_citations(answer), "sources": cited_sources(answer, documents)}
     location = find_location(search_question, answer, documents, building_coordinates())
     if location:
         response["location"] = location

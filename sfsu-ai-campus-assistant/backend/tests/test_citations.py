@@ -1,4 +1,12 @@
-from app.services.citations import cited_numbers, cited_sources, find_location, group_by_source
+import pytest
+
+from app.services.citations import (
+    cited_numbers,
+    cited_sources,
+    find_location,
+    group_by_source,
+    strip_citations,
+)
 
 MAP = "https://sfsu.edu/campus-maps"
 
@@ -100,3 +108,17 @@ def test_how_do_i_get_needs_to():
     docs = group_by_source([chunk(MAP, "rows", BURK)])
     assert find_location("How do I get counseling near Burk Hall?", "See [1].", docs) is None
     assert find_location("How do I get to Burk Hall?", "See [1].", docs)["name"] == "Burk Hall"
+
+
+@pytest.mark.parametrize(
+    "raw, shown",
+    [
+        ("Finals run December 12 to 18 [1].", "Finals run December 12 to 18."),
+        ("Classes end December 11 [1][2], per [1, 3].", "Classes end December 11, per."),
+        ("* Aug 19 [1]\n* Aug 24 [2]", "* Aug 19\n* Aug 24"),
+        ("See [1](https://sfsu.edu/) for more.", "See [1](https://sfsu.edu/) for more."),
+        ("No citations here.", "No citations here."),
+    ],
+)
+def test_strip_citations_leaves_clean_text(raw, shown):
+    assert strip_citations(raw) == shown

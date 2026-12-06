@@ -123,7 +123,7 @@ export default function Composer({ onSend, disabled }: ComposerProps) {
           rel="noopener noreferrer"
           color="inherit"
         >
-          Anthropic's Usage Policy
+          Anthropic&apos;s Usage Policy
         </Link>
         .
       </Typography>
