@@ -39,6 +39,8 @@ export default function Composer({ onSend, disabled }: ComposerProps) {
       sx={{
         position: "sticky",
         bottom: 0,
+        // Above anything that scrolls under it (map cards, chips).
+        zIndex: 1,
         bgcolor: "background.paper",
         px: { xs: 2, sm: 3 },
         pt: { xs: 1.5, sm: 2 },

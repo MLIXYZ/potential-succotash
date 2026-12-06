@@ -11,7 +11,15 @@ import type { MapLocation } from "../types";
 
 // Shown only when the backend sends `location: { name, mapQuery }`.
 
-const frame: CSSProperties = { display: "block", width: "100%", height: 220, border: 0 };
+// isolation keeps Leaflet's internal z-indexes (400-1000) inside the card, so
+// the map can't paint over the sticky composer when it scrolls under it.
+const frame: CSSProperties = {
+  display: "block",
+  width: "100%",
+  height: 220,
+  border: 0,
+  isolation: "isolate",
+};
 
 const NOMINATIM = "https://nominatim.openstreetmap.org/search";
 const TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
