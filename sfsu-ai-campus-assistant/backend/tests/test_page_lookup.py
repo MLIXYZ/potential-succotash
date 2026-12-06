@@ -380,3 +380,30 @@ def test_official_domains_cover_sfsu_and_calstate_and_can_be_extended(monkeypatc
     monkeypatch.setenv("OFFICIAL_DOMAINS", "Partner.Example.org, nodots")
     assert page_fetch.is_allowed("https://www.partner.example.org/page")
     assert not page_fetch.is_allowed("https://nodots/")
+
+
+async def test_lookup_steps_are_recorded_with_their_outcome(live, monkeypatch):
+    sent, replies, read = live
+
+    async def no_results(query, site, allowed):
+        return None
+
+    monkeypatch.setattr(page_fetch, "search", no_results)
+    response = reply(
+        "tool_use",
+        SimpleNamespace(type="tool_use", id="s", name="search_sfsu",
+                        input={"query": "transcript fee", "site": "www"}),
+        tool_call(PAGE, "r"),
+    )
+    steps = []
+
+    await claude_service._with_page_results({"messages": []}, response, [PAGE], 0, [], steps)
+
+    assert steps == [
+        {
+            "label": "Searching sfsu.edu for “transcript fee”",
+            "url": "https://www.sfsu.edu/search?search=transcript+fee",
+            "ok": False,
+        },
+        {"label": "Reading www.sfsu.edu/departments/registrar", "url": PAGE, "ok": True},
+    ]

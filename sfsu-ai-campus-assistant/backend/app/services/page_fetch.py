@@ -203,6 +203,13 @@ async def read_page(url: str, allowed: list[str]) -> str | None:
     return await _open(url, allowed)
 
 
+def search_url(query: str, site: str) -> str | None:
+    query = " ".join(query.split())[:MAX_QUERY_CHARS]
+    if not query or site not in SEARCH_URLS:
+        return None
+    return SEARCH_URLS[site].format(quote_plus(query))
+
+
 async def search(query: str, site: str, allowed: list[str]) -> str | None:
     query = " ".join(query.split())[:MAX_QUERY_CHARS]
     if not query or site not in SEARCH_URLS:

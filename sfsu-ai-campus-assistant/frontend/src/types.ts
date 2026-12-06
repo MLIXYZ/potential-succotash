@@ -27,15 +27,30 @@ export interface MapLocation {
   distanceMeters?: number;
 }
 
+// One lookup the assistant made while answering: a page it read or a search it
+// ran, whether it got anything back, and the address if there is one to open.
+export interface LookupStep {
+  label: string;
+  url?: string | null;
+  ok: boolean;
+}
+
 export interface ChatResponse {
   answer: string;
   sources?: Source[];
   location?: MapLocation;
+  steps?: LookupStep[];
 }
 
 export type ChatMessage =
   | { role: "user"; text: string }
-  | { role: "assistant"; text: string; sources?: Source[]; location?: MapLocation };
+  | {
+      role: "assistant";
+      text: string;
+      sources?: Source[];
+      location?: MapLocation;
+      steps?: LookupStep[];
+    };
 
 // Auth contract (backend/app/auth.py). There is no signup: the team creates
 // accounts with `python -m app.manage`. Passwords are hashed with bcrypt on the
