@@ -108,11 +108,20 @@ export default function Composer({ onSend, disabled }: ComposerProps) {
           <ArrowUpwardRounded />
         </IconButton>
       </Paper>
+      {/* Fine print: lighter and smaller than other secondary text so it
+          stays out of the way, but still 4.7:1 contrast (WCAG AA). */}
       <Typography
         variant="caption"
         component="p"
-        color="text.secondary"
-        sx={{ mt: 1.25, textAlign: "center" }}
+        sx={{
+          mt: 1.25,
+          textAlign: "center",
+          color: "#7F7169",
+          fontSize: "0.6875rem",
+          lineHeight: 1.5,
+          maxWidth: 760,
+          mx: "auto",
+        }}
       >
         This assistant uses retrieval-augmented generation (RAG): a Qwen embedding model finds SFSU
         pages and Claude, by Anthropic, writes the answer from them. Either step may be inaccurate,
