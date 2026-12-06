@@ -20,6 +20,7 @@ class Embedder:
             n_batch=settings.n_ctx,
             n_ubatch=settings.n_ctx,
             n_threads=settings.n_threads,
+            n_threads_batch=settings.n_threads,
             verbose=False,
         )
         if settings.model_path:
