@@ -201,3 +201,10 @@ async def test_live_retrieval_hides_collection_date(monkeypatch):
     [doc] = await rag_service.retrieve_documents("Is campus closed on Veterans Day?")
     assert "2026-11-11" in doc["content"]
     assert "2026-11-14" not in doc["content"]
+
+
+def test_chat_hides_citation_markers_but_keeps_sources(signed_in, spy_generation):
+    res = signed_in.post("/api/chat", json={"message": "Where is the library?"})
+    body = res.json()
+    assert body["answer"] == "answer"  # "[1]" stripped from the text
+    assert body["sources"]  # still worked out from the marker

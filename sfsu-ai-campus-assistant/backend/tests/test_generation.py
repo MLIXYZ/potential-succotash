@@ -88,7 +88,7 @@ async def test_live_request_shape(monkeypatch):
     messages = sent["request"]["messages"]
     assert messages[:2] == [
         {"role": "user", "content": "Where is mwc"},
-        {"role": "assistant", "content": "MWC is the Mashouf Wellness Center ."},
+        {"role": "assistant", "content": "MWC is the Mashouf Wellness Center."},
     ]
     assert messages[2]["content"].endswith("Student question: Does it have a pool?")
 

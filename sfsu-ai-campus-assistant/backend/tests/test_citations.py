@@ -4,7 +4,9 @@ from app.services.citations import (
     cited_sources,
     find_location,
     group_by_source,
+    strip_citations,
 )
+import pytest
 
 MAP = "https://sfsu.edu/campus-maps"
 
@@ -128,3 +130,17 @@ def test_building_distances_needs_distance_intent_and_two_buildings():
     assert building_distances("Where is the library and the MWC?", docs, COORDS) == []
     assert building_distances("How far is the MWC?", docs, COORDS) == []
     assert building_distances("How far is the library from the MWC?", docs, None) == []
+
+
+@pytest.mark.parametrize(
+    "raw, shown",
+    [
+        ("Finals run December 12 to 18 [1].", "Finals run December 12 to 18."),
+        ("Classes end December 11 [1][2], per [1, 3].", "Classes end December 11, per."),
+        ("* Aug 19 [1]\n* Aug 24 [2]", "* Aug 19\n* Aug 24"),
+        ("See [1](https://sfsu.edu/) for more.", "See [1](https://sfsu.edu/) for more."),
+        ("No citations here.", "No citations here."),
+    ],
+)
+def test_strip_citations_leaves_clean_text(raw, shown):
+    assert strip_citations(raw) == shown
