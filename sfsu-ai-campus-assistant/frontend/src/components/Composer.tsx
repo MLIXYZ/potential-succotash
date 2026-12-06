@@ -165,8 +165,8 @@ export default function Composer({
             whiteSpace: { md: "nowrap" },
           }}
         >
-          AI answers (Qwen search + Claude by Anthropic) from SFSU pages can be wrong, so check the
-          source. Subject to{" "}
+          AI answers are written by Claude (Anthropic) using Qwen embedding RAG over SFSU pages
+          and can be wrong, so check the source. Subject to{" "}
           <Link
             href="https://www.anthropic.com/legal/aup"
             target="_blank"
