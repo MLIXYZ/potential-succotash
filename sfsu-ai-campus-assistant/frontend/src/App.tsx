@@ -15,6 +15,7 @@ import { useAuth } from "./auth/AuthContext";
 import Message from "./components/Message";
 import Composer from "./components/Composer";
 import type { ChatMessage } from "./types";
+import { useStickToBottom } from "./useStickToBottom";
 
 const pulse = keyframes`
   0%, 80%, 100% { opacity: 0.3; }
@@ -128,19 +129,17 @@ export default function App() {
   // What the assistant is looking up for the current question, oldest first.
   const [steps, setSteps] = useState<string[]>([]);
   const [error, setError] = useState("");
-  const bottomRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-
-  // Keep the newest message in view as the conversation grows.
-  useEffect(() => {
-    // Smooth scrolling can't keep up with text arriving many times a second.
-    bottomRef.current?.scrollIntoView({ behavior: streaming ? "auto" : "smooth", block: "end" });
-  }, [messages, loading, error, streaming, steps]);
+  // Smooth scrolling can't keep up with text arriving many times a second.
+  const { contentRef, scrollToBottom } = useStickToBottom<HTMLDivElement>(!streaming);
 
   // Cancel any in-flight request if the page unmounts.
   useEffect(() => () => abortRef.current?.abort(), []);
 
   async function handleSend(text: string) {
+    // Sending always brings the conversation back to the bottom, even if the
+    // reader had scrolled up.
+    scrollToBottom();
     setError("");
     setMessages((m) => [...m, { role: "user", text }]);
     setLoading(true);
@@ -210,7 +209,7 @@ export default function App() {
         maxWidth="md"
         sx={{ flex: "1 1 auto", py: { xs: 2.5, sm: 4 }, px: { xs: 2, sm: 3 } }}
       >
-        <Stack spacing={3.5}>
+        <Stack ref={contentRef} spacing={3.5}>
           {messages.length === 0 && (
             <Box sx={{ textAlign: "center", py: 6 }}>
               <Typography variant="h1" color="primary" gutterBottom>
@@ -233,7 +232,6 @@ export default function App() {
               {error}
             </Alert>
           )}
-          <div ref={bottomRef} />
         </Stack>
       </Container>
 

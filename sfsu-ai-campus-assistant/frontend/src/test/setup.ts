@@ -2,8 +2,9 @@ import "@testing-library/jest-dom/vitest";
 import { afterEach, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
 
-// jsdom has no layout, so it doesn't implement scrollIntoView.
+// jsdom has no layout, so it doesn't implement scrolling.
 Element.prototype.scrollIntoView = vi.fn();
+window.scrollTo = vi.fn() as typeof window.scrollTo;
 
 afterEach(() => {
   cleanup();
