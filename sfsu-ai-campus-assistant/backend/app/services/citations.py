@@ -35,6 +35,7 @@ _DISTANCE_INTENT = re.compile(
 )
 _ALIAS_WORDS = frozenset({"bus"})
 _MAX_DISTANCE_BUILDINGS = 5
+_SAME_PLACE_M = 30
 _EARTH_RADIUS_M = 6371000
 _METERS_PER_MILE = 1609.344
 
@@ -188,7 +189,14 @@ def _distance_buildings(
         for building in doc["buildings"]:
             note(building["name"], building["name"])
             note_alias(building["name"], building.get("alias"))
-    return sorted(found, key=found.get)[:_MAX_DISTANCE_BUILDINGS]
+    distinct: list[str] = []
+    for name in sorted(found, key=lambda n: (found[n], -len(n))):
+        if all(
+            _haversine_m(coordinates[name], coordinates[kept]) >= _SAME_PLACE_M
+            for kept in distinct
+        ):
+            distinct.append(name)
+    return distinct[:_MAX_DISTANCE_BUILDINGS]
 
 
 def distance_location(

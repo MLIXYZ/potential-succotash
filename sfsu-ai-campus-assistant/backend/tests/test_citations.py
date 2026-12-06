@@ -137,6 +137,18 @@ def test_building_distances_matches_lowercase_aliases():
     assert building_distances("how far is the bus stop from mwc", docs, coords) == []
 
 
+def test_building_distances_treats_two_names_for_one_place_as_one():
+    coords = {
+        **COORDS,
+        "HSS": (37.7219099, -122.4760359),
+        "Health and Social Sciences": (37.72192, -122.47612),
+    }
+    aliases = {"HSS": "Health and Social Sciences", "MWC": "Mashouf Wellness Center"}
+    lines = building_distances("How far is HSS to MWC", [], coords, aliases)
+    assert len(lines) == 1
+    assert lines[0].startswith("Health and Social Sciences to Mashouf Wellness Center: ")
+
+
 def test_building_distances_uses_known_aliases_when_rows_were_not_retrieved():
     coords = {**COORDS, "Administration": (37.7211761, -122.4767616)}
     aliases = {"ADM": "Administration", "MWC": "Mashouf Wellness Center", "BH": "Burk Hall"}
