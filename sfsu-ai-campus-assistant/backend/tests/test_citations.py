@@ -121,8 +121,20 @@ def test_building_distances_between_named_and_retrieved_buildings():
     docs = group_by_source([chunk(MAP, "MWC row", MWC)])
     lines = building_distances("How far is the J. Paul Leonard Library from the MWC?", docs, COORDS)
     assert lines == [
-        "Mashouf Wellness Center to Library: about 580 m (0.36 mi) in a straight line"
+        "Library to Mashouf Wellness Center: about 580 m (0.36 mi) in a straight line"
     ]
+
+
+def test_building_distances_matches_lowercase_aliases():
+    coords = {**COORDS, "Administration": (37.7211761, -122.4767616), "Business": (37.72, -122.47)}
+    adm = {"name": "Administration", "alias": "ADM"}
+    docs = group_by_source([chunk(MAP, "MWC row", MWC), chunk(MAP, "ADM row", adm)])
+    lines = building_distances("how far is adm from mwc", docs, coords)
+    assert lines == [
+        "Administration to Mashouf Wellness Center: about 700 m (0.43 mi) in a straight line"
+    ]
+    docs = group_by_source([chunk(MAP, "MWC row", MWC), chunk(MAP, "BUS row", BUS)])
+    assert building_distances("how far is the bus stop from mwc", docs, coords) == []
 
 
 def test_building_distances_needs_distance_intent_and_two_buildings():

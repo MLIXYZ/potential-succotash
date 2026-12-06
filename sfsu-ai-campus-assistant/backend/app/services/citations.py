@@ -33,6 +33,7 @@ _DISTANCE_INTENT = re.compile(
     r"\b(how far|far|distance|close|near|nearest|closest|walk|walking|between)\b",
     re.IGNORECASE,
 )
+_ALIAS_WORDS = frozenset({"bus"})
 _MAX_DISTANCE_BUILDINGS = 5
 _EARTH_RADIUS_M = 6371000
 _METERS_PER_MILE = 1609.344
@@ -163,15 +164,27 @@ def _distance_buildings(
 ) -> list[str]:
     if not coordinates or not _DISTANCE_INTENT.search(question):
         return []
-    names: list[str] = []
+    found: dict[str, int] = {}
+
+    def note(name: str, term: str | None) -> None:
+        if not term or name not in coordinates:
+            return
+        match = re.search(rf"\b{re.escape(term)}\b", question, re.IGNORECASE)
+        if match:
+            found[name] = min(match.start(), found.get(name, match.start()))
+
+    for name in coordinates:
+        if len(name) >= 4:
+            note(name, name)
     for doc in documents:
         for building in doc["buildings"]:
-            if _match_score(question, building) >= 90:
-                names.append(building["name"])
-    for name in coordinates:
-        if len(name) >= 4 and re.search(rf"\b{re.escape(name)}\b", question, re.IGNORECASE):
-            names.append(name)
-    return [n for n in dict.fromkeys(names) if n in coordinates][:_MAX_DISTANCE_BUILDINGS]
+            note(building["name"], building["name"])
+            alias = building.get("alias")
+            if alias and len(alias) >= 3 and alias.lower() not in _ALIAS_WORDS:
+                note(building["name"], alias)
+            elif alias and re.search(rf"\b{re.escape(alias)}\b", question):
+                note(building["name"], alias)
+    return sorted(found, key=found.get)[:_MAX_DISTANCE_BUILDINGS]
 
 
 def distance_location(
