@@ -21,7 +21,7 @@ class Settings:
     model_repo: str = "Qwen/Qwen3-Embedding-0.6B-GGUF"
     model_file: str = "*Q8_0.gguf"
     embed_model_name: str = "Qwen3-Embedding-0.6B-Q8_0"
-    n_threads: int = os.cpu_count() or 4
+    n_threads: int = min(os.cpu_count() or 4, 8)
     n_ctx: int = 2048
     embed_dim: int = 1024
     chunk_size: int = 1200
