@@ -360,6 +360,21 @@ class Store:
             ).all()
         return {r[0]: (r[1], r[2]) for r in rows}
 
+    def building_aliases(self) -> dict[str, str]:
+        with self._engine.connect() as conn:
+            contents = conn.execute(
+                select(chunks.c.content)
+                .where(chunks.c.content.like('%"abbreviation_or_alias"%'))
+                .order_by(chunks.c.id)
+            ).scalars().all()
+        aliases: dict[str, str] = {}
+        for content in contents:
+            row = _parse_row(content) or {}
+            alias, name = row.get("abbreviation_or_alias"), row.get("building_name")
+            if isinstance(alias, str) and isinstance(name, str) and alias.strip() and name:
+                aliases.setdefault(alias.strip(), name)
+        return aliases
+
     def add_building_coordinates(self, rows: list[dict[str, Any]]) -> int:
         with self._engine.begin() as conn:
             existing = set(conn.execute(select(building_coordinates.c.name)).scalars())

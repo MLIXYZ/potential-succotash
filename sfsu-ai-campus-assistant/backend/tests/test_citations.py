@@ -137,6 +137,16 @@ def test_building_distances_matches_lowercase_aliases():
     assert building_distances("how far is the bus stop from mwc", docs, coords) == []
 
 
+def test_building_distances_uses_known_aliases_when_rows_were_not_retrieved():
+    coords = {**COORDS, "Administration": (37.7211761, -122.4767616)}
+    aliases = {"ADM": "Administration", "MWC": "Mashouf Wellness Center", "BH": "Burk Hall"}
+    lines = building_distances("How far is ADM building to MWC", [], coords, aliases)
+    assert lines == [
+        "Administration to Mashouf Wellness Center: about 700 m (0.43 mi) in a straight line"
+    ]
+    assert building_distances("How far is ADM building to MWC", [], coords) == []
+
+
 def test_building_distances_needs_distance_intent_and_two_buildings():
     docs = group_by_source([chunk(MAP, "MWC row", MWC)])
     assert building_distances("Where is the library and the MWC?", docs, COORDS) == []

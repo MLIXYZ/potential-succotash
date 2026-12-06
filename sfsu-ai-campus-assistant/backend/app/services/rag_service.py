@@ -7,6 +7,7 @@ TOP_K = 10
 _rag = None
 _rag_lock = threading.Lock()
 _coordinates: dict[str, tuple[float, float]] = {}
+_aliases: dict[str, str] = {}
 
 
 class RetrievalError(Exception):
@@ -29,7 +30,7 @@ def _min_score() -> float:
 
 
 def init_rag() -> None:
-    global _rag, _coordinates
+    global _rag, _coordinates, _aliases
     if _use_mock():
         return
     with _rag_lock:
@@ -38,10 +39,15 @@ def init_rag() -> None:
 
             _rag = RAG.from_env()
             _coordinates = _rag.store.building_coordinates()
+            _aliases = _rag.store.building_aliases()
 
 
 def building_coordinates() -> dict[str, tuple[float, float]]:
     return _coordinates
+
+
+def building_aliases() -> dict[str, str]:
+    return _aliases
 
 
 def close_rag() -> None:

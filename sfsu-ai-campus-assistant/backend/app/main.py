@@ -25,6 +25,7 @@ from app.services.citations import (
 from app.services.claude_service import check_config, generate_answer, standalone_question
 from app.services.rag_service import (
     RetrievalError,
+    building_aliases,
     building_coordinates,
     close_rag,
     init_rag,
@@ -109,7 +110,9 @@ async def chat(request: ChatRequest, user: str = Depends(current_user)):
         documents = group_by_source(await retrieve_documents(search_question))
 
         # Step 2: Generate answer using Claude
-        distances = building_distances(search_question, documents, building_coordinates())
+        distances = building_distances(
+            search_question, documents, building_coordinates(), building_aliases()
+        )
         extra = {"distances": distances} if distances else {}
         answer = await generate_answer(question, documents, request.timezone, history, **extra)
 
@@ -123,7 +126,7 @@ async def chat(request: ChatRequest, user: str = Depends(current_user)):
     # pick the sources and map pin, then come out of the text students read.
     response = {"answer": strip_citations(answer), "sources": cited_sources(answer, documents)}
     location = distance_location(
-        search_question, documents, building_coordinates()
+        search_question, documents, building_coordinates(), building_aliases()
     ) or find_location(search_question, answer, documents, building_coordinates())
     if location:
         response["location"] = location

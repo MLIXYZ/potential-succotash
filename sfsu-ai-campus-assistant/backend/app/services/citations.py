@@ -161,29 +161,33 @@ def _distance_buildings(
     question: str,
     documents: list[dict],
     coordinates: dict[str, tuple[float, float]] | None,
+    aliases: dict[str, str] | None = None,
 ) -> list[str]:
     if not coordinates or not _DISTANCE_INTENT.search(question):
         return []
     found: dict[str, int] = {}
 
-    def note(name: str, term: str | None) -> None:
-        if not term or name not in coordinates:
+    def note(name: str, term: str, ignore_case: bool = True) -> None:
+        if name not in coordinates:
             return
-        match = re.search(rf"\b{re.escape(term)}\b", question, re.IGNORECASE)
+        flags = re.IGNORECASE if ignore_case else 0
+        match = re.search(rf"\b{re.escape(term)}\b", question, flags)
         if match:
             found[name] = min(match.start(), found.get(name, match.start()))
+
+    def note_alias(name: str, alias: str | None) -> None:
+        if alias:
+            note(name, alias, len(alias) >= 3 and alias.lower() not in _ALIAS_WORDS)
 
     for name in coordinates:
         if len(name) >= 4:
             note(name, name)
+    for alias, name in (aliases or {}).items():
+        note_alias(name, alias)
     for doc in documents:
         for building in doc["buildings"]:
             note(building["name"], building["name"])
-            alias = building.get("alias")
-            if alias and len(alias) >= 3 and alias.lower() not in _ALIAS_WORDS:
-                note(building["name"], alias)
-            elif alias and re.search(rf"\b{re.escape(alias)}\b", question):
-                note(building["name"], alias)
+            note_alias(building["name"], building.get("alias"))
     return sorted(found, key=found.get)[:_MAX_DISTANCE_BUILDINGS]
 
 
@@ -191,8 +195,9 @@ def distance_location(
     question: str,
     documents: list[dict],
     coordinates: dict[str, tuple[float, float]] | None,
+    aliases: dict[str, str] | None = None,
 ) -> dict | None:
-    located = _distance_buildings(question, documents, coordinates)
+    located = _distance_buildings(question, documents, coordinates, aliases)
     if len(located) < 2:
         return None
     a, b = located[:2]
@@ -214,8 +219,9 @@ def building_distances(
     question: str,
     documents: list[dict],
     coordinates: dict[str, tuple[float, float]] | None,
+    aliases: dict[str, str] | None = None,
 ) -> list[str]:
-    located = _distance_buildings(question, documents, coordinates)
+    located = _distance_buildings(question, documents, coordinates, aliases)
     lines = []
     for a, b in combinations(located, 2):
         meters = _haversine_m(coordinates[a], coordinates[b])
