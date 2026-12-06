@@ -55,14 +55,18 @@ SEARCH_TOOL = {
         "answer and none of their links looks right. Returns result titles, snippets "
         "and links. Search results are not a source: open the best result with "
         "read_page and cite that page. Use site 'bulletin' for degree requirements, "
-        "courses and academic policies, and 'www' for offices, services, deadlines "
-        "and everything else. Counts toward the same four-lookup limit as read_page."
+        "courses and academic policies, 'people' for the faculty and staff directory "
+        "(the query is a person's name, such as 'Jeff Wilson'; it returns their title, "
+        "department and public work contact), and 'www' for offices, services, "
+        "deadlines and everything else. To find who holds a role, such as a dean or "
+        "the CIO, search 'www' for the role or open the office's page; the directory "
+        "only searches names. Counts toward the same four-lookup limit as read_page."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
-            "query": {"type": "string", "description": "A few keywords."},
-            "site": {"type": "string", "enum": ["www", "bulletin"]},
+            "query": {"type": "string", "description": "A few keywords, or a person's name."},
+            "site": {"type": "string", "enum": ["www", "bulletin", "people"]},
         },
         "required": ["query", "site"],
         "additionalProperties": False,

@@ -323,3 +323,25 @@ async def test_search_builds_the_site_search_url(served, monkeypatch):
     monkeypatch.setattr(page_fetch.page_browser, "fetch", fake_browser)
     assert await page_fetch.search("transcript", "www", []) == "Results."
     assert opened == [("https://www.sfsu.edu/search?search=transcript", True)]
+
+
+async def test_people_search_opens_the_profile_or_falls_back_to_the_surname(served):
+    calls, state = served
+    profile = "https://www.sfsu.edu/faculty-staff/jeff-wilson"
+    state.update(url=profile, body="<main><p>Jeff Wilson, Vice President.</p></main>")
+    allowed = []
+
+    found = await page_fetch.search("Jeff Wilson", "people", allowed)
+
+    assert found == f"Directory profile at {profile}:\nJeff Wilson, Vice President."
+    assert calls == [profile]
+    assert allowed == [profile]
+
+    calls.clear()
+    page_fetch._cache.clear()
+    state.update(status=404)
+    assert await page_fetch.search("Jane Q. Doe", "people", []) is None
+    assert calls == [
+        "https://www.sfsu.edu/faculty-staff/jane-q-doe",
+        "https://www.sfsu.edu/faculty-staff?letter=&search=Doe",
+    ]

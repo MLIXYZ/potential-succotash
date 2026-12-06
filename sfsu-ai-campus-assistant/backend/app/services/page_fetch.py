@@ -24,7 +24,9 @@ MAX_QUERY_CHARS = 100
 SEARCH_URLS = {
     "www": "https://www.sfsu.edu/search?search={}",
     "bulletin": "https://bulletin.sfsu.edu/search/?search={}",
+    "people": "https://www.sfsu.edu/faculty-staff?letter=&search={}",
 }
+PROFILE_URL = "https://www.sfsu.edu/faculty-staff/{}"
 
 BROWSER_HEADERS = {
     "User-Agent": (
@@ -196,6 +198,16 @@ async def search(query: str, site: str, allowed: list[str]) -> str | None:
     query = " ".join(query.split())[:MAX_QUERY_CHARS]
     if not query or site not in SEARCH_URLS:
         return None
+    if site == "people":
+        slug = "-".join(re.findall(r"[a-z]+", query.lower()))
+        profile = PROFILE_URL.format(slug)
+        if "-" in slug:
+            found = await _open(profile, allowed)
+            if found:
+                if profile not in allowed:
+                    allowed.append(profile)
+                return f"Directory profile at {profile}:\n{found}"
+        query = query.split()[-1]
     return await _open(SEARCH_URLS[site].format(quote_plus(query)), allowed, site == "www")
 
 
