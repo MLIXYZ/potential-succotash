@@ -49,7 +49,12 @@ async function readStream(
     } else if (event.type === "status") {
       onStatus?.(event.text);
     } else if (event.type === "done") {
-      done = { answer: event.answer, sources: event.sources, location: event.location };
+      done = {
+        answer: event.answer,
+        sources: event.sources,
+        location: event.location,
+        steps: event.steps,
+      };
     } else if (event.type === "error") {
       throw new ChatError(UNAVAILABLE);
     }

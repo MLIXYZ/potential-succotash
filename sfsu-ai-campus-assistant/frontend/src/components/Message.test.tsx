@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import Message from "./Message";
 import type { ChatMessage } from "../types";
 
@@ -55,6 +56,43 @@ describe("Message", () => {
     };
     render(<Message message={message} />);
     expect(screen.queryByText("Sources")).not.toBeInTheDocument();
+  });
+
+  it("folds the lookups away until asked, then lists and links them", async () => {
+    const message: ChatMessage = {
+      role: "assistant",
+      text: "Arno Puder is the chair.",
+      steps: [
+        { label: "Searching sfsu.edu for “cs chair”", url: null, ok: false },
+        {
+          label: "Reading www.sfsu.edu/departments/computer-science",
+          url: "https://www.sfsu.edu/departments/computer-science",
+          ok: true,
+        },
+        { label: "Reading evil", url: "javascript:alert(1)", ok: true },
+      ],
+    };
+    render(<Message message={message} />);
+
+    const toggle = screen.getByRole("button", { name: /Used 3 lookups/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(/Reading www.sfsu.edu/)).not.toBeInTheDocument();
+
+    await userEvent.click(toggle);
+
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.getByRole("link", { name: "Reading www.sfsu.edu/departments/computer-science" }),
+    ).toHaveAttribute("href", "https://www.sfsu.edu/departments/computer-science");
+    expect(screen.getByText(/Searching sfsu.edu for “cs chair”/)).toHaveTextContent(
+      "nothing usable came back",
+    );
+    expect(screen.queryByRole("link", { name: "Reading evil" })).not.toBeInTheDocument();
+  });
+
+  it("shows no lookup toggle when nothing was looked up", () => {
+    render(<Message message={{ role: "assistant", text: "Hi" }} />);
+    expect(screen.queryByRole("button", { name: /Used/ })).not.toBeInTheDocument();
   });
 
   afterEach(() => {

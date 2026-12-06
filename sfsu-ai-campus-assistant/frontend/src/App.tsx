@@ -171,6 +171,7 @@ export default function App() {
         text: data.answer,
         sources: data.sources ?? [],
         location: data.location,
+        steps: data.steps,
       });
     } catch (err) {
       if (isAbort(err)) return;

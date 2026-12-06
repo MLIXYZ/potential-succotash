@@ -188,7 +188,8 @@ def _line(event: dict) -> str:
 
 # Same answer as /api/chat, sent as it is written: one JSON object per line.
 #   {"type": "delta", "text": ...}   more answer text, citation markers removed
-#   {"type": "done", "answer", "sources", "location"?}   the final /api/chat body
+#   {"type": "done", "answer", "sources", "location"?, "steps"?}   the final /api/chat
+#       body, plus the lookups made: [{"label", "url", "ok"}]
 #   {"type": "reset"}   discard the text so far: Claude paused to read a page
 #   {"type": "status", "text": ...}   what it is doing meanwhile ("Reading ...")
 #   {"type": "error"}   Claude failed part-way
@@ -225,7 +226,10 @@ async def chat_stream(request: ChatRequest, user: str = Depends(current_user)):
             logger.exception("Upstream AI service failure")
             yield _line({"type": "error"})
             return
-        yield _line({"type": "done", **_response(prepared, stream.answer)})
+        done = _response(prepared, stream.answer)
+        if stream.steps:
+            done["steps"] = stream.steps
+        yield _line({"type": "done", **done})
 
     return StreamingResponse(
         lines(),
