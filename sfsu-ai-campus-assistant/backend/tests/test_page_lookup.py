@@ -370,3 +370,13 @@ def test_activities_describe_each_lookup_for_the_student():
         "Reading www.sfsu.edu/departments/computer-science/people-computer-science",
         "Searching the staff directory for “Jeff Wilson”",
     ]
+
+
+def test_official_domains_cover_sfsu_and_calstate_and_can_be_extended(monkeypatch):
+    assert page_fetch.is_allowed("https://www.calstate.edu/apply")
+    assert page_fetch.is_allowed("https://bulletin.sfsu.edu/programs/")
+    assert not page_fetch.is_allowed("https://notcalstate.edu/")
+    assert not page_fetch.is_allowed("https://partner.example.org/")
+    monkeypatch.setenv("OFFICIAL_DOMAINS", "Partner.Example.org, nodots")
+    assert page_fetch.is_allowed("https://www.partner.example.org/page")
+    assert not page_fetch.is_allowed("https://nodots/")

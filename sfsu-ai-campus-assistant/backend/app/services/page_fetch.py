@@ -10,7 +10,7 @@ from app.services import page_browser
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_DOMAIN = "sfsu.edu"
+OFFICIAL_DOMAINS = ("sfsu.edu", "calstate.edu")
 FETCH_TIMEOUT_SECONDS = 8.0
 MAX_BYTES = 1_500_000
 MAX_TEXT_CHARS = 6000
@@ -60,6 +60,12 @@ def enabled() -> bool:
     return os.getenv("PAGE_LOOKUP", "true").lower() == "true"
 
 
+def official_domains() -> tuple[str, ...]:
+    extra = os.getenv("OFFICIAL_DOMAINS", "")
+    added = tuple(d.strip().lower().lstrip(".") for d in extra.split(",") if "." in d.strip())
+    return OFFICIAL_DOMAINS + added
+
+
 def is_allowed(url: str) -> bool:
     try:
         parts = urlsplit(url)
@@ -70,7 +76,7 @@ def is_allowed(url: str) -> bool:
         parts.scheme == "https"
         and parts.port in (None, 443)
         and not parts.username
-        and (host == ALLOWED_DOMAIN or host.endswith("." + ALLOWED_DOMAIN))
+        and any(host == domain or host.endswith("." + domain) for domain in official_domains())
     )
 
 
@@ -230,7 +236,8 @@ async def _check(urls: list[str]) -> None:
                     print(f"         {line}")
             continue
         if not is_allowed(url):
-            print(f"REFUSED  {url}  (only https pages on {ALLOWED_DOMAIN} are read)")
+            domains = ", ".join(official_domains())
+            print(f"REFUSED  {url}  (only https pages on {domains} are read)")
             continue
         started = time.monotonic()
         fetched = await _fetch(url)
