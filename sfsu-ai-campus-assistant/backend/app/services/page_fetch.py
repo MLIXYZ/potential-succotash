@@ -42,6 +42,9 @@ _DROPPED = re.compile(
     r"<(script|style|noscript|svg|nav|header|footer|form|iframe)\b.*?</\1\s*>",
     re.IGNORECASE | re.DOTALL,
 )
+_HIDDEN = re.compile(
+    r"<(script|style|noscript|svg|iframe)\b.*?</\1\s*>", re.IGNORECASE | re.DOTALL
+)
 _MAIN = re.compile(r"<main\b.*?</main\s*>", re.IGNORECASE | re.DOTALL)
 _BREAK = re.compile(r"<(br|/p|/div|/li|/tr|/h[1-6]|/section|/article)\b[^>]*>", re.IGNORECASE)
 _ANCHOR = re.compile(r'<a\b[^>]*?href="([^"#][^"]*)"[^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL)
@@ -92,7 +95,7 @@ def page_text(markup: str) -> str:
 
 def page_links(markup: str, base_url: str) -> list[tuple[str, str]]:
     main = _MAIN.search(markup)
-    body = _DROPPED.sub(" ", main.group(0) if main else markup)
+    body = _HIDDEN.sub(" ", main.group(0)) if main else _DROPPED.sub(" ", markup)
     here = base_url.split("#")[0]
     links: dict[str, str] = {}
     for href, label in _ANCHOR.findall(body):

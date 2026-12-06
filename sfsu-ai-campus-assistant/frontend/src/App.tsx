@@ -3,6 +3,7 @@ import Alert from "@mui/material/Alert";
 import AppBar from "@mui/material/AppBar";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import CircularProgress from "@mui/material/CircularProgress";
 import Container from "@mui/material/Container";
 import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
@@ -53,11 +54,79 @@ function TypingIndicator() {
   );
 }
 
+const shimmer = keyframes`
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+`;
+
+// Lookups in progress, like the dots but saying what is happening: finished
+// steps get a check, the current one a spinner and a moving highlight.
+function Steps({ steps }: { steps: string[] }) {
+  return (
+    <Paper
+      variant="outlined"
+      role="status"
+      aria-label="Assistant is looking something up"
+      sx={{
+        alignSelf: "flex-start",
+        maxWidth: "100%",
+        px: 2,
+        py: 1.5,
+        borderRadius: "16px 16px 16px 4px",
+      }}
+    >
+      <Stack spacing={0.75}>
+        {steps.map((step, i) => {
+          const current = i === steps.length - 1;
+          return (
+            <Stack key={i} direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
+              <Box sx={{ width: 16, display: "flex", justifyContent: "center", flexShrink: 0 }}>
+                {current ? (
+                  <CircularProgress size={14} thickness={5} />
+                ) : (
+                  <Typography component="span" color="success.main" sx={{ fontSize: 14 }}>
+                    ✓
+                  </Typography>
+                )}
+              </Box>
+              <Typography
+                variant="body2"
+                sx={{
+                  overflowWrap: "anywhere",
+                  color: "text.secondary",
+                  ...(current && {
+                    backgroundImage: (theme) =>
+                      `linear-gradient(90deg, ${theme.palette.text.secondary} 40%, ${theme.palette.text.disabled} 50%, ${theme.palette.text.secondary} 60%)`,
+                    backgroundSize: "200% 100%",
+                    backgroundClip: "text",
+                    WebkitBackgroundClip: "text",
+                    color: "transparent",
+                    animation: `${shimmer} 1.8s linear infinite`,
+                    "@media (prefers-reduced-motion: reduce)": {
+                      animation: "none",
+                      backgroundImage: "none",
+                      color: "text.secondary",
+                    },
+                  }),
+                }}
+              >
+                {step}
+              </Typography>
+            </Stack>
+          );
+        })}
+      </Stack>
+    </Paper>
+  );
+}
+
 export default function App() {
   const { user, signOut } = useAuth();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [streaming, setStreaming] = useState(false);
+  // What the assistant is looking up for the current question, oldest first.
+  const [steps, setSteps] = useState<string[]>([]);
   const [error, setError] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -66,7 +135,7 @@ export default function App() {
   useEffect(() => {
     // Smooth scrolling can't keep up with text arriving many times a second.
     bottomRef.current?.scrollIntoView({ behavior: streaming ? "auto" : "smooth", block: "end" });
-  }, [messages, loading, error, streaming]);
+  }, [messages, loading, error, streaming, steps]);
 
   // Cancel any in-flight request if the page unmounts.
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -86,12 +155,18 @@ export default function App() {
       setMessages((m) => [...m.slice(0, index), reply]);
     };
     try {
-      const data = await sendMessage(text, messages, abortRef.current.signal, (partial) => {
-        // Empty means the assistant paused to read a page: back to the dots.
-        setStreaming(partial !== "");
-        if (partial) show({ role: "assistant", text: partial });
-        else setMessages((m) => m.slice(0, index));
-      });
+      const data = await sendMessage(
+        text,
+        messages,
+        abortRef.current.signal,
+        (partial) => {
+          // Empty means the assistant paused to read a page: back to the dots.
+          setStreaming(partial !== "");
+          if (partial) show({ role: "assistant", text: partial });
+          else setMessages((m) => m.slice(0, index));
+        },
+        (status) => setSteps((s) => [...s, status]),
+      );
       show({
         role: "assistant",
         text: data.answer,
@@ -106,6 +181,7 @@ export default function App() {
     } finally {
       setLoading(false);
       setStreaming(false);
+      setSteps([]);
     }
   }
 
@@ -150,7 +226,7 @@ export default function App() {
             <Message key={i} message={m} />
           ))}
 
-          {loading && !streaming && <TypingIndicator />}
+          {loading && !streaming && (steps.length ? <Steps steps={steps} /> : <TypingIndicator />)}
 
           {error && (
             <Alert severity="error" variant="outlined" sx={{ alignSelf: "flex-start" }}>

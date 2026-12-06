@@ -18,12 +18,18 @@ const INTERRUPTED = "The answer was interrupted. Please try again.";
 type StreamEvent =
   | { type: "delta"; text: string }
   | { type: "reset" }
+  | { type: "status"; text: string }
   | ({ type: "done" } & ChatResponse)
   | { type: "error" };
 
 // Reads /api/chat/stream: one JSON object per line. `onText` gets the answer so
-// far each time more arrives; the returned value is the final, complete reply.
-async function readStream(res: Response, onText?: (text: string) => void): Promise<ChatResponse> {
+// far each time more arrives, `onStatus` a line like "Reading ..." when the
+// assistant looks something up; the returned value is the final, complete reply.
+async function readStream(
+  res: Response,
+  onText?: (text: string) => void,
+  onStatus?: (status: string) => void,
+): Promise<ChatResponse> {
   if (!res.body) throw new ChatError(INTERRUPTED);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -40,6 +46,8 @@ async function readStream(res: Response, onText?: (text: string) => void): Promi
     } else if (event.type === "reset") {
       text = "";
       onText?.(text);
+    } else if (event.type === "status") {
+      onStatus?.(event.text);
     } else if (event.type === "done") {
       done = { answer: event.answer, sources: event.sources, location: event.location };
     } else if (event.type === "error") {
@@ -69,6 +77,7 @@ export async function sendMessage(
   previous: ChatMessage[] = [],
   signal?: AbortSignal,
   onText?: (text: string) => void,
+  onStatus?: (status: string) => void,
 ): Promise<ChatResponse> {
   const history = previous
     .slice(-HISTORY_TURNS)
@@ -104,7 +113,7 @@ export async function sendMessage(
       messages[res.status] ?? "Something went wrong with that question. Please try again.",
     );
   }
-  return readStream(res, onText);
+  return readStream(res, onText, onStatus);
 }
 
 // ---------------------------------------------------------------------------

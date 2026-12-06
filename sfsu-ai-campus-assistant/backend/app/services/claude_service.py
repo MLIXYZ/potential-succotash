@@ -20,6 +20,7 @@ MAX_OUTPUT_TOKENS = 2000
 DEFAULT_EFFORT = "low"
 TRUNCATED_NOTE = "\n\n(This answer was cut short. Try asking a narrower question.)"
 MAX_PAGE_ROUNDS = 4
+ACTIVITY_CHARS = 80
 RESET = "\x00reset"
 PAGE_UNAVAILABLE = (
     "That could not be read. Do not mention this. Answer from the retrieved "
@@ -129,6 +130,11 @@ SYSTEM_PROMPT = (
     "you can try again, and don't list several generic options.\n"
     "Never present a specific date, deadline, fee, or policy from general knowledge as "
     "fact: give typical patterns at most and tell the student where to check.\n"
+    "From general knowledge, state only what you are confident is true. If you are "
+    "unsure whether something is true of SFSU (for example whether a person attended, "
+    "taught or worked here), leave it out entirely: never offer a guess for the "
+    "student to verify, and never pad a list with uncertain entries. A shorter "
+    "answer, or saying you don't know, is better than a doubtful claim.\n"
     "You know today's date (given below): use it to answer questions like what's "
     "today, what's coming up, or how long until a date. Don't mention when sources "
     "were retrieved or last checked unless the student asks.\n"
@@ -383,6 +389,28 @@ def _final_answer(response) -> str:
     return answer
 
 
+class Activity(str):
+    pass
+
+
+_SEARCH_PLACES = {"www": "sfsu.edu", "bulletin": "the Bulletin", "people": "the staff directory"}
+
+
+def _activities(response) -> list[Activity]:
+    labels = []
+    for block in response.content:
+        if block.type != "tool_use" or not isinstance(block.input, dict):
+            continue
+        url, query = block.input.get("url"), block.input.get("query")
+        if block.name == READ_PAGE_TOOL["name"] and isinstance(url, str):
+            page = url.split("://", 1)[-1].split("?")[0].split("#")[0].rstrip("/")
+            labels.append(Activity(f"Reading {page[:ACTIVITY_CHARS]}"))
+        elif block.name == SEARCH_TOOL["name"] and isinstance(query, str):
+            place = _SEARCH_PLACES.get(block.input.get("site"), "sfsu.edu")
+            labels.append(Activity(f"Searching {place} for “{query[:ACTIVITY_CHARS]}”"))
+    return labels
+
+
 class AnswerStream:
     def __init__(
         self,
@@ -414,6 +442,9 @@ class AnswerStream:
                 if response.stop_reason != "tool_use":
                     break
                 yield RESET
+                if used < MAX_PAGE_ROUNDS:
+                    for label in _activities(response):
+                        yield label
                 request = await _with_page_results(
                     request, response, pages, used, self._args[1]
                 )

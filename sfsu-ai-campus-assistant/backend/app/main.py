@@ -29,6 +29,7 @@ from app.services.citations import (
 )
 from app.services.claude_service import (
     RESET,
+    Activity,
     AnswerStream,
     check_config,
     generate_answer,
@@ -189,6 +190,7 @@ def _line(event: dict) -> str:
 #   {"type": "delta", "text": ...}   more answer text, citation markers removed
 #   {"type": "done", "answer", "sources", "location"?}   the final /api/chat body
 #   {"type": "reset"}   discard the text so far: Claude paused to read a page
+#   {"type": "status", "text": ...}   what it is doing meanwhile ("Reading ...")
 #   {"type": "error"}   Claude failed part-way
 @app.post("/api/chat/stream")
 async def chat_stream(request: ChatRequest, user: str = Depends(current_user)):
@@ -210,6 +212,9 @@ async def chat_stream(request: ChatRequest, user: str = Depends(current_user)):
                     if sent:
                         yield _line({"type": "reset"})
                     raw = sent = ""
+                    continue
+                if isinstance(text, Activity):
+                    yield _line({"type": "status", "text": str(text)})
                     continue
                 raw += text
                 visible = streamable_text(raw)

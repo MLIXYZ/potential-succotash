@@ -37,6 +37,7 @@ describe("App", () => {
       [],
       expect.any(AbortSignal),
       expect.any(Function),
+      expect.any(Function),
     );
   });
 
@@ -59,6 +60,29 @@ describe("App", () => {
 
     expect(await screen.findByText("The library is open.")).toBeInTheDocument();
     expect(screen.queryByText("The library")).not.toBeInTheDocument();
+  });
+
+  it("shows what the assistant is looking up until the answer arrives", async () => {
+    let finish: (reply: { answer: string }) => void = () => {};
+    sendMessage.mockImplementation((_message, _previous, _signal, _onText, onStatus) => {
+      onStatus?.("Searching sfsu.edu for “transcript”");
+      onStatus?.("Reading www.sfsu.edu/departments/registrar/transcripts");
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+    render(<App />);
+
+    await ask("how do I order a transcript?");
+
+    const status = await screen.findByRole("status", { name: "Assistant is looking something up" });
+    expect(status).toHaveTextContent("Searching sfsu.edu for “transcript”");
+    expect(status).toHaveTextContent("Reading www.sfsu.edu/departments/registrar/transcripts");
+
+    finish({ answer: "Order through the Registrar." });
+
+    expect(await screen.findByText("Order through the Registrar.")).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("shows the ChatError message when the request fails", async () => {

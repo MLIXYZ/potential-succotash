@@ -345,3 +345,28 @@ async def test_people_search_opens_the_profile_or_falls_back_to_the_surname(serv
         "https://www.sfsu.edu/faculty-staff/jane-q-doe",
         "https://www.sfsu.edu/faculty-staff?letter=&search=Doe",
     ]
+
+
+def test_page_links_include_the_section_menu_inside_the_main_content():
+    people = "https://www.sfsu.edu/departments/computer-science/people-computer-science"
+    markup = (
+        '<header><nav><a href="/apply">Apply</a></nav></header><main>'
+        f'<nav aria-label="More In This Section"><a href="{people}">People</a></nav>'
+        "<p>Welcome.</p></main>"
+    )
+    base = "https://www.sfsu.edu/departments/computer-science"
+    assert page_fetch.page_links(markup, base) == [("People", people)]
+
+
+def test_activities_describe_each_lookup_for_the_student():
+    response = reply(
+        "tool_use",
+        tool_call("https://www.sfsu.edu/departments/computer-science/people-computer-science/"),
+        SimpleNamespace(type="tool_use", id="s", name="search_sfsu",
+                        input={"query": "Jeff Wilson", "site": "people"}),
+        text("ignored"),
+    )
+    assert claude_service._activities(response) == [
+        "Reading www.sfsu.edu/departments/computer-science/people-computer-science",
+        "Searching the staff directory for “Jeff Wilson”",
+    ]
