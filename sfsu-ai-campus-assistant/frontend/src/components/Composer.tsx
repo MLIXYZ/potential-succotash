@@ -1,6 +1,7 @@
 import { useState, type KeyboardEvent } from "react";
 import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
+import Link from "@mui/material/Link";
 import Paper from "@mui/material/Paper";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
@@ -113,7 +114,18 @@ export default function Composer({ onSend, disabled }: ComposerProps) {
         color="text.secondary"
         sx={{ mt: 1.25, textAlign: "center" }}
       >
-        Answers come from official SFSU pages. Always check the linked source.
+        This assistant uses retrieval-augmented generation (RAG): a Qwen embedding model finds SFSU
+        pages and Claude, by Anthropic, writes the answer from them. Either step may be inaccurate,
+        so check the linked source before relying on an answer. Use is subject to{" "}
+        <Link
+          href="https://www.anthropic.com/legal/aup"
+          target="_blank"
+          rel="noopener noreferrer"
+          color="inherit"
+        >
+          Anthropic's Usage Policy
+        </Link>
+        .
       </Typography>
     </Box>
   );
