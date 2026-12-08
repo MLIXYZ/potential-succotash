@@ -127,6 +127,13 @@ describe("sign-in page", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Unexpected error");
   });
 
+  it("shows the gator badge above the title, like the start screen", async () => {
+    renderAt("/");
+
+    await screen.findByRole("button", { name: "Sign in" });
+    expect(screen.getByTestId("gator-badge")).toHaveAttribute("src", "/icon-192.png");
+  });
+
   it("offers no way to create an account", async () => {
     renderAt("/");
 
