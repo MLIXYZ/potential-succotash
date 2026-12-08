@@ -33,8 +33,11 @@ def test_page_text_keeps_the_main_content_only():
     assert page_fetch.page_text(markup) == "Hours\nOpen 9 a.m. & later"
 
 
-async def test_read_page_refuses_urls_that_are_not_on_file():
-    assert await page_fetch.read_page("https://www.sfsu.edu/other", [PAGE]) is None
+async def test_read_page_refuses_urls_that_are_not_on_file(monkeypatch):
+    # An official domain that isn't an approved site still needs the link on file.
+    monkeypatch.setenv("OFFICIAL_DOMAINS", "partner.example.org")
+    assert await page_fetch.read_page("https://www.partner.example.org/other", [PAGE]) is None
+    assert await page_fetch.read_page("https://news.example.com/", [PAGE]) is None
 
 
 @pytest.fixture
@@ -73,6 +76,62 @@ async def test_a_failed_read_is_not_cached(served):
     assert calls == [PAGE, PAGE]
 
 
+OWL = "https://owl.purdue.edu/owl/research_and_citation/apa_style/apa_formatting_and_style_guide/general_format.html"
+
+
+async def test_an_approved_site_can_be_opened_without_being_linked(served):
+    _, state = served
+    state.update(url=OWL, body="<main><p>Use 12-pt Times New Roman.</p></main>")
+
+    assert await page_fetch.read_page(OWL, []) == "Use 12-pt Times New Roman."
+    # Any .edu page, SFSU's included, opens without a link on file; https only.
+    state.update(url=PAGE, body="<main><p>Transcripts cost $10.</p></main>")
+    assert await page_fetch.read_page(PAGE, []) == "Transcripts cost $10."
+    assert await page_fetch.read_page("http://owl.purdue.edu/owl/", []) is None
+    assert await page_fetch.read_page("https://edu.example.com/", []) is None
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.berkeley.edu/",
+    "https://arxiv.org/abs/1706.03762",
+    "https://pubmed.ncbi.nlm.nih.gov/31978945/",
+    "https://pmc.ncbi.nlm.nih.gov/articles/PMC7092803/",
+    "https://eric.ed.gov/?id=EJ1172284",
+    "https://doi.org/10.48550/arXiv.1706.03762",
+])
+def test_article_and_university_sites_are_approved(url):
+    assert page_fetch.is_approved_site(url)
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.ncbi.nlm.nih.gov/",   # only PubMed and PMC, not all of NCBI
+    "https://notarxiv.org/",
+    "https://example.com/arxiv.org",
+    "https://scholar.google.com/",
+])
+def test_other_sites_are_not_approved(url):
+    assert not page_fetch.is_approved_site(url)
+
+
+def test_more_approved_sites_can_be_added(monkeypatch):
+    assert not page_fetch.is_approved_site("https://guides.example.org/apa")
+    monkeypatch.setenv("APPROVED_SITES", "guides.example.org")
+    assert page_fetch.is_approved_site("https://guides.example.org/apa")
+    assert page_fetch.is_allowed("https://guides.example.org/apa")
+
+
+def test_approved_pages_get_a_readable_source_title():
+    assert claude_service._approved_page_title(OWL) == "Purdue OWL: General format"
+    assert claude_service._approved_page_title("https://owl.purdue.edu/owl/index.html") == "Purdue OWL"
+    assert claude_service._approved_page_title("https://arxiv.org/abs/1706.03762") == "arxiv.org: 1706.03762"
+
+
+def test_sfsu_pages_keep_their_usual_source_title():
+    documents = []
+    claude_service._page_document(documents, PAGE)
+    assert documents[0]["title"] == PAGE
+
+
 def test_curl_is_called_with_browser_headers_and_https_only():
     command = page_fetch._curl_command(PAGE)
     assert command[0] == "curl"
@@ -87,6 +146,8 @@ def test_curl_is_called_with_browser_headers_and_https_only():
     {"status": 404},
     {"url": "https://evil.example/landing"},
     {"type": "application/pdf"},
+    # Purdue's firewall answers 200 OK with this page.
+    {"body": "<p>The requested URL was rejected. Please consult with your administrator.</p>"},
 ])
 async def test_read_page_gives_nothing_for_blocked_or_unusable_pages(served, change):
     _, state = served
@@ -118,19 +179,35 @@ async def test_a_blocked_page_is_retried_in_the_headless_browser(served, monkeyp
     assert opened == [PAGE]
 
 
-async def test_the_browser_is_not_used_when_curl_works_or_the_page_is_missing(served, monkeypatch):
-    _, state = served
+async def test_pages_are_read_in_chrome_and_curl_only_if_it_cannot_start(served, monkeypatch):
+    calls, _ = served
+    available = {"browser": True}
 
-    async def never(url, wait_idle=False):
-        raise AssertionError("browser should not be used")
+    async def chrome(url, wait_idle=False):
+        return 200, url, "text/html", "<main><p>From Chrome.</p></main>"
 
-    monkeypatch.setattr(page_fetch.page_browser, "enabled", lambda: True)
-    monkeypatch.setattr(page_fetch.page_browser, "fetch", never)
+    monkeypatch.setattr(page_fetch.page_browser, "enabled", lambda: available["browser"])
+    monkeypatch.setattr(page_fetch.page_browser, "fetch", chrome)
+    assert await page_fetch.read_page(PAGE, [PAGE]) == "From Chrome."
+    assert calls == []
 
-    assert await page_fetch.read_page(PAGE, [PAGE]) == "Transcripts cost $10."
+    # A page Chrome can't load is simply unavailable: no curl retry.
+    async def failed(url, wait_idle=False):
+        return None
+
     page_fetch._cache.clear()
-    state.update(status=404)
+    monkeypatch.setattr(page_fetch.page_browser, "fetch", failed)
     assert await page_fetch.read_page(PAGE, [PAGE]) is None
+    assert calls == []
+
+    # Chrome won't start on this server: it switches itself off, and curl reads.
+    async def cannot_start(url, wait_idle=False):
+        available["browser"] = False
+        return None
+
+    monkeypatch.setattr(page_fetch.page_browser, "fetch", cannot_start)
+    assert await page_fetch.read_page(PAGE, [PAGE]) == "Transcripts cost $10."
+    assert calls == [PAGE]
 
 
 def tool_call(url, call_id="toolu_1"):
