@@ -106,17 +106,15 @@ export default function StartScreen({ onSend, disabled }: StartScreenProps) {
       sx={{ flex: "1 1 auto", justifyContent: "center", alignItems: "center", py: 4 }}
     >
       <Box sx={{ textAlign: "center" }}>
-        {/* Same gold accent bar as the sign-in page. */}
+        {/* The gator badge, same picture as the favicon (public/icon-192.png).
+            Decorative: the greeting under it is the heading. */}
         <Box
-          aria-hidden
-          sx={{
-            width: 56,
-            height: 5,
-            borderRadius: "3px",
-            bgcolor: "secondary.main",
-            mx: "auto",
-            mb: 2,
-          }}
+          component="img"
+          src="/icon-192.png"
+          alt=""
+          width={72}
+          height={72}
+          sx={{ display: "block", mx: "auto", mb: 1.5 }}
         />
         <Typography
           variant="h1"

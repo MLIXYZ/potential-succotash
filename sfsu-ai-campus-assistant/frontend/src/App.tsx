@@ -18,6 +18,7 @@ import { useAuth } from "./auth/AuthContext";
 import Message from "./components/Message";
 import Composer from "./components/Composer";
 import { iconBadge, lookupIcon } from "./components/lookupIcons";
+import Mascot from "./components/Mascot";
 import StartScreen from "./components/StartScreen";
 import type { ChatMessage } from "./types";
 import { useStickToBottom } from "./useStickToBottom";
@@ -329,6 +330,8 @@ export default function App() {
           <Composer onSend={handleSend} disabled={loading} autoFocus />
         </>
       )}
+      {/* Talks (flaps its mouth) while answer text is arriving. */}
+      <Mascot talking={streaming} />
       <Box aria-live="polite" sx={visuallyHidden}>
         {announcement}
       </Box>
