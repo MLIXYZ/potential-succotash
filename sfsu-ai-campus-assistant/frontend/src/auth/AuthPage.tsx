@@ -9,6 +9,7 @@ import Typography from "@mui/material/Typography";
 import { AuthError, MOCK_AUTH } from "../api";
 import { useAuth } from "./AuthContext";
 import Turnstile from "./Turnstile";
+import GatorBadge from "../components/GatorBadge";
 import { radius } from "../theme";
 
 const TURNSTILE_SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY;
@@ -53,18 +54,7 @@ export default function AuthPage() {
         sx={{ width: "100%", maxWidth: 400, display: "flex", flexDirection: "column", gap: 3.5 }}
       >
         <Box sx={{ textAlign: "center" }}>
-          {/* Gold accent bar, always paired with purple per the brand rule. */}
-          <Box
-            aria-hidden
-            sx={{
-              width: 56,
-              height: 5,
-              mx: "auto",
-              mb: 1,
-              borderRadius: "3px",
-              bgcolor: "secondary.main",
-            }}
-          />
+          <GatorBadge />
           <Typography variant="h1" color="primary" gutterBottom>
             Campus Assistant
           </Typography>

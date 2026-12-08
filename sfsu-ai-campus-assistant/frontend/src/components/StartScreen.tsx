@@ -11,6 +11,7 @@ import SupportAgentRounded from "@mui/icons-material/SupportAgentRounded";
 import NorthEastRounded from "@mui/icons-material/NorthEastRounded";
 import { radius } from "../theme";
 import Composer from "./Composer";
+import GatorBadge from "./GatorBadge";
 
 /** "Good morning" 5am–noon, "Good afternoon" noon–5pm, "Good evening" otherwise. */
 export function greetingFor(date: Date): string {
@@ -106,16 +107,7 @@ export default function StartScreen({ onSend, disabled }: StartScreenProps) {
       sx={{ flex: "1 1 auto", justifyContent: "center", alignItems: "center", py: 4 }}
     >
       <Box sx={{ textAlign: "center" }}>
-        {/* The gator badge, same picture as the favicon (public/icon-192.png).
-            Decorative: the greeting under it is the heading. */}
-        <Box
-          component="img"
-          src="/icon-192.png"
-          alt=""
-          width={96}
-          height={96}
-          sx={{ display: "block", mx: "auto", mb: 1.5 }}
-        />
+        <GatorBadge />
         <Typography
           variant="h1"
           component="h1"
