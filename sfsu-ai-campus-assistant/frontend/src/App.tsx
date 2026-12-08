@@ -31,8 +31,35 @@ const pulse = keyframes`
   40% { opacity: 1; }
 `;
 
+// Seconds since `since`, ticking every 100 ms while `since` is set.
+function useElapsed(since: number | null): number {
+  const [now, setNow] = useState(() => performance.now());
+  useEffect(() => {
+    if (since === null) return;
+    setNow(performance.now());
+    const id = window.setInterval(() => setNow(performance.now()), 100);
+    return () => window.clearInterval(id);
+  }, [since]);
+  return since === null ? 0 : Math.max(0, now - since);
+}
+
+// The live wait, e.g. "3.4 s". Hidden from screen readers: it changes ten
+// times a second.
+function ElapsedLabel({ ms }: { ms: number }) {
+  return (
+    <Typography
+      component="span"
+      variant="caption"
+      aria-hidden
+      sx={{ color: "text.disabled", fontVariantNumeric: "tabular-nums" }}
+    >
+      {(ms / 1000).toFixed(1)} s
+    </Typography>
+  );
+}
+
 // Three pulsing dots while waiting for the answer.
-function TypingIndicator() {
+function TypingIndicator({ elapsed }: { elapsed: number }) {
   return (
     <Paper
       variant="outlined"
@@ -41,6 +68,7 @@ function TypingIndicator() {
       sx={{
         alignSelf: "flex-start",
         display: "inline-flex",
+        alignItems: "center",
         gap: "5px",
         p: 2,
         borderRadius: answerCorners,
@@ -60,6 +88,9 @@ function TypingIndicator() {
           }}
         />
       ))}
+      <Box sx={{ ml: 1 }}>
+        <ElapsedLabel ms={elapsed} />
+      </Box>
     </Paper>
   );
 }
@@ -72,7 +103,7 @@ const shimmer = keyframes`
 // Lookups in progress, like the dots but saying what is happening: each
 // step gets an icon for its kind, finished ones a check, the current one a
 // spinner and a moving highlight. As wide as an answer, so labels fit.
-function Steps({ steps }: { steps: string[] }) {
+function Steps({ steps, elapsed }: { steps: string[]; elapsed: number }) {
   return (
     <Paper
       variant="outlined"
@@ -89,9 +120,13 @@ function Steps({ steps }: { steps: string[] }) {
     >
       <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1 }}>
         <ManageSearchRounded fontSize="small" color="primary" />
-        <Typography variant="body2" sx={{ fontWeight: 600, color: "text.primary" }}>
+        <Typography
+          variant="body2"
+          sx={{ fontWeight: 600, color: "text.primary", flex: "1 1 auto" }}
+        >
           Looking things up
         </Typography>
+        <ElapsedLabel ms={elapsed} />
       </Stack>
       <Stack spacing={1}>
         {steps.map((step, i) => {
@@ -156,6 +191,9 @@ export default function App() {
   // What the assistant is looking up for the current question, oldest first.
   const [steps, setSteps] = useState<string[]>([]);
   const [error, setError] = useState("");
+  // When the current question was sent, for the live timer.
+  const [sentAt, setSentAt] = useState<number | null>(null);
+  const elapsed = useElapsed(sentAt);
   const abortRef = useRef<AbortController | null>(null);
   // Smooth scrolling can't keep up with text arriving many times a second.
   // The finished answer, read out by screen readers (the visible text streams
@@ -174,6 +212,8 @@ export default function App() {
     setAnnouncement("");
     setMessages((m) => [...m, { role: "user", text }]);
     setLoading(true);
+    const start = performance.now();
+    setSentAt(start);
 
     abortRef.current = new AbortController();
     // The answer's slot in the list, once its first words arrive: later text
@@ -203,6 +243,11 @@ export default function App() {
         sources: data.sources ?? [],
         location: data.location,
         steps: data.steps,
+        timings: {
+          totalMs: performance.now() - start,
+          serverMs: data.timings?.total_ms,
+          stages: data.timings?.stages ?? [],
+        },
       });
       setAnnouncement(`Answer: ${data.answer}`);
     } catch (err) {
@@ -214,6 +259,7 @@ export default function App() {
       setLoading(false);
       setStreaming(false);
       setSteps([]);
+      setSentAt(null);
     }
   }
 
@@ -264,7 +310,11 @@ export default function App() {
 
               {loading &&
                 !streaming &&
-                (steps.length ? <Steps steps={steps} /> : <TypingIndicator />)}
+                (steps.length ? (
+                  <Steps steps={steps} elapsed={elapsed} />
+                ) : (
+                  <TypingIndicator elapsed={elapsed} />
+                ))}
 
               {error && (
                 <Alert severity="error" variant="outlined" sx={{ alignSelf: "flex-start" }}>

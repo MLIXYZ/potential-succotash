@@ -1,4 +1,5 @@
 import asyncio
+import contextvars
 import html
 import logging
 import os
@@ -14,7 +15,7 @@ OFFICIAL_DOMAINS = ("sfsu.edu", "calstate.edu")
 FETCH_TIMEOUT_SECONDS = 8.0
 MAX_BYTES = 1_500_000
 MAX_TEXT_CHARS = 6000
-CACHE_SECONDS = 3600
+CACHE_SECONDS = 3600  # only pages that were read are cached; a failed read is retried next time
 CACHE_ENTRIES = 200
 MAX_URLS = 20
 MAX_LINKS = 40
@@ -54,6 +55,19 @@ _CHALLENGE = ("just a moment...", "attention required", "enable javascript and c
 _TRAILER = "\\n%{http_code}\\t%{url_effective}\\t%{content_type}"
 
 _cache: dict[str, tuple[float, tuple[str, list] | None]] = {}
+
+# How the pages for the current lookup were read: "page" (a plain request),
+# "browser" (the headless browser) or "cache". Each lookup runs in its own
+# asyncio task, so each sees only its own value. The browser wins over the
+# others, since it is what makes a lookup slow.
+fetched_via: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "fetched_via", default=None
+)
+
+
+def _note_via(via: str) -> None:
+    if fetched_via.get() != "browser":
+        fetched_via.set(via)
 
 
 def enabled() -> bool:
@@ -167,7 +181,9 @@ def _usable(fetched: tuple[int, str, str, str] | None) -> tuple[str, list] | Non
 
 async def _download(url: str, rendered: bool = False) -> tuple[str, list] | None:
     fetched = None if rendered else await _fetch(url)
+    _note_via("page")
     if (rendered or _blocked(fetched)) and page_browser.enabled():
+        _note_via("browser")
         fetched = await page_browser.fetch(url, wait_idle=rendered)
     return _usable(fetched)
 
@@ -176,15 +192,18 @@ async def _open(url: str, allowed: list[str], rendered: bool = False) -> str | N
     cached = _cache.get(url)
     if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
         page = cached[1]
+        if fetched_via.get() is None:
+            fetched_via.set("cache")
     else:
         try:
             page = await _download(url, rendered)
         except (OSError, ValueError):
             logger.info("Page lookup failed for %s", url)
             page = None
-        if len(_cache) >= CACHE_ENTRIES:
-            _cache.pop(next(iter(_cache)))
-        _cache[url] = (time.monotonic(), page)
+        if page is not None:
+            if len(_cache) >= CACHE_ENTRIES:
+                _cache.pop(next(iter(_cache)))
+            _cache[url] = (time.monotonic(), page)
     if page is None:
         return None
     text, links = page
