@@ -448,7 +448,7 @@ async def test_an_empty_or_failed_database_search_is_reported_quietly(monkeypatc
         )
         result = request["messages"][-1]["content"][0]
         assert result["is_error"] is True
-        assert result["content"] == claude_service.PAGE_UNAVAILABLE
+        assert result["content"] == claude_service.DATABASE_EMPTY
 
     assert steps[0] == {"label": "Searching the SFSU database for “zzz”", "url": None, "ok": False}
     assert [s["kind"] for s in timings.stages] == ["rag", "rag"]
