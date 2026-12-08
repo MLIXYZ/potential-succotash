@@ -44,7 +44,10 @@ if [[ ! -x "$VENV/bin/python" ]]; then
   as_app python3 -m venv "$VENV"
 fi
 as_app "$VENV/bin/pip" install --quiet --upgrade pip
-as_app "$VENV/bin/pip" install --quiet -r "$BACKEND/requirements.txt" -r "$BACKEND/requirements-ml.txt"
+# llama-cpp-python compiles from source: GGML_NATIVE builds it for this CPU (AVX2/FMA).
+# A generic build ran embeddings ~6x slower (320 ms vs 50 ms per question).
+as_app env CMAKE_ARGS="-DGGML_NATIVE=ON" "$VENV/bin/pip" install --quiet \
+  -r "$BACKEND/requirements.txt" -r "$BACKEND/requirements-ml.txt"
 
 step "Installing headless Chromium (live page lookups)"
 # System libraries need root; the browser itself goes in the app user's cache.

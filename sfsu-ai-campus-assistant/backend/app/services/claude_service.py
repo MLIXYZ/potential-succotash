@@ -1,3 +1,4 @@
+import asyncio
 import os
 import re
 from collections.abc import AsyncIterator
@@ -424,17 +425,29 @@ async def _with_page_results(
     documents: list[dict],
     steps: list[dict] | None = None,
 ) -> dict:
+    blocks = [block for block in response.content if block.type == "tool_use"]
+
+    async def lookup(block) -> str | None:
+        # All lookups Claude asked for in this round run at the same time.
+        if used >= MAX_PAGE_ROUNDS:
+            return None
+        args = block.input if isinstance(block.input, dict) else {}
+        url, query = args.get("url"), args.get("query")
+        if block.name == READ_PAGE_TOOL["name"] and isinstance(url, str):
+            return await page_fetch.read_page(url, pages)
+        if block.name == SEARCH_TOOL["name"] and isinstance(query, str):
+            return await page_fetch.search(query, str(args.get("site")), pages)
+        return None
+
+    texts = await asyncio.gather(*(lookup(block) for block in blocks))
     results = []
-    for block in response.content:
-        if block.type != "tool_use":
-            continue
+    for block, text in zip(blocks, texts):
         args = block.input if isinstance(block.input, dict) else {}
         content = PAGE_UNAVAILABLE
         failed = True
         if used < MAX_PAGE_ROUNDS:
             url, query = args.get("url"), args.get("query")
             if block.name == READ_PAGE_TOOL["name"] and isinstance(url, str):
-                text = await page_fetch.read_page(url, pages)
                 if text:
                     number = _page_document(documents, url)
                     content = (
@@ -443,7 +456,6 @@ async def _with_page_results(
                     )
                     failed = False
             elif block.name == SEARCH_TOOL["name"] and isinstance(query, str):
-                text = await page_fetch.search(query, str(args.get("site")), pages)
                 if text:
                     content = (
                         "Search results (not a source: open a result with read_page "

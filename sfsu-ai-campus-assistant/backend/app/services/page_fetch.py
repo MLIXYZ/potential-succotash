@@ -14,7 +14,7 @@ OFFICIAL_DOMAINS = ("sfsu.edu", "calstate.edu")
 FETCH_TIMEOUT_SECONDS = 8.0
 MAX_BYTES = 1_500_000
 MAX_TEXT_CHARS = 6000
-CACHE_SECONDS = 3600
+CACHE_SECONDS = 3600  # only pages that were read are cached; a failed read is retried next time
 CACHE_ENTRIES = 200
 MAX_URLS = 20
 MAX_LINKS = 40
@@ -182,9 +182,10 @@ async def _open(url: str, allowed: list[str], rendered: bool = False) -> str | N
         except (OSError, ValueError):
             logger.info("Page lookup failed for %s", url)
             page = None
-        if len(_cache) >= CACHE_ENTRIES:
-            _cache.pop(next(iter(_cache)))
-        _cache[url] = (time.monotonic(), page)
+        if page is not None:
+            if len(_cache) >= CACHE_ENTRIES:
+                _cache.pop(next(iter(_cache)))
+            _cache[url] = (time.monotonic(), page)
     if page is None:
         return None
     text, links = page

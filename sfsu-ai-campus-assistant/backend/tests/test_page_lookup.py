@@ -62,6 +62,15 @@ async def test_read_page_caches_what_it_read(served):
     assert calls == [PAGE]
 
 
+async def test_a_failed_read_is_not_cached(served):
+    calls, state = served
+    state.update(status=403, body="<title>Just a moment...</title>")
+    assert await page_fetch.read_page(PAGE, [PAGE]) is None
+    state.update(status=200, body="<main><p>Transcripts cost $10.</p></main>")
+    assert await page_fetch.read_page(PAGE, [PAGE]) == "Transcripts cost $10."
+    assert calls == [PAGE, PAGE]
+
+
 def test_curl_is_called_with_browser_headers_and_https_only():
     command = page_fetch._curl_command(PAGE)
     assert command[0] == "curl"
