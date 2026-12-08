@@ -37,6 +37,7 @@ from app.services.claude_service import (
 )
 from app.services import page_browser
 from app.services.places import resolve_places
+from app.services.timing import Timings
 from app.services.rag_service import (
     RetrievalError,
     building_aliases,
@@ -106,27 +107,34 @@ async def health_check():
     return {"status": "ok"}
 
 
-async def _prepare(request: ChatRequest) -> dict:
+async def _prepare(request: ChatRequest, timings: Timings | None = None) -> dict:
     question = request.message.strip()
 
     if not question:
         raise HTTPException(status_code=422, detail="Message cannot be empty")
 
     history = [turn.model_dump() for turn in request.history]
+    timings = timings or Timings()
 
     try:
-        search_question = await standalone_question(question, history)
+        if history:
+            with timings.stage("Understanding the follow-up", "rewrite"):
+                search_question = await standalone_question(question, history)
+        else:
+            search_question = question
 
         # Step 1: Retrieve chunks and merge them into one numbered document per source
-        documents = group_by_source(await retrieve_documents(search_question))
+        with timings.stage("Searching the SFSU database", "rag"):
+            documents = group_by_source(await retrieve_documents(search_question))
 
         points = building_points(
             search_question, documents, building_coordinates(), building_aliases()
         )
         if len(points) < 2 and has_distance_intent(search_question):
-            points = await resolve_places(
-                search_question, building_coordinates(), building_aliases()
-            ) or points
+            with timings.stage("Finding places on the map", "places"):
+                points = await resolve_places(
+                    search_question, building_coordinates(), building_aliases()
+                ) or points
     except (RetrievalError, APIError):
         logger.exception("Upstream AI service failure")
         raise HTTPException(
@@ -188,20 +196,23 @@ def _line(event: dict) -> str:
 
 # Same answer as /api/chat, sent as it is written: one JSON object per line.
 #   {"type": "delta", "text": ...}   more answer text, citation markers removed
-#   {"type": "done", "answer", "sources", "location"?, "steps"?}   the final /api/chat
-#       body, plus the lookups made: [{"label", "url", "ok"}]
+#   {"type": "done", "answer", "sources", "location"?, "steps"?, "timings"}   the final
+#       /api/chat body, plus the lookups made: [{"label", "url", "ok"}], and how long
+#       answering took: {"total_ms", "stages": [{"label", "kind", "ms"}]} (see timing.py)
 #   {"type": "reset"}   discard the text so far: Claude paused to read a page
 #   {"type": "status", "text": ...}   what it is doing meanwhile ("Reading ...")
 #   {"type": "error"}   Claude failed part-way
 @app.post("/api/chat/stream")
 async def chat_stream(request: ChatRequest, user: str = Depends(current_user)):
-    prepared = await _prepare(request)
+    timings = Timings()
+    prepared = await _prepare(request, timings)
     stream = AnswerStream(
         prepared["question"],
         prepared["documents"],
         request.timezone,
         prepared["history"],
         **prepared["extra"],
+        timings=timings,
     )
 
     async def lines():
@@ -229,6 +240,7 @@ async def chat_stream(request: ChatRequest, user: str = Depends(current_user)):
         done = _response(prepared, stream.answer)
         if stream.steps:
             done["steps"] = stream.steps
+        done["timings"] = timings.report()
         yield _line({"type": "done", **done})
 
     return StreamingResponse(

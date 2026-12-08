@@ -54,6 +54,7 @@ async function readStream(
         sources: event.sources,
         location: event.location,
         steps: event.steps,
+        timings: event.timings,
       };
     } else if (event.type === "error") {
       throw new ChatError(UNAVAILABLE);

@@ -233,9 +233,27 @@ def test_stream_sends_the_answer_in_pieces_then_the_full_reply(signed_in):
     assert done["sources"] == [
         {"title": "SFSU Academic Calendar", "url": "https://academicresources.sfsu.edu/calendars"}
     ]
+    timings = done.pop("timings")
     assert done == {"type": "done", **signed_in.post(
         "/api/chat", json={"message": "When does the semester start?"}
     ).json()}
+    assert [s["kind"] for s in timings["stages"]] == ["rag", "model"]
+    assert all(isinstance(s["ms"], int) and s["ms"] >= 0 for s in timings["stages"])
+    assert timings["total_ms"] >= sum(s["ms"] for s in timings["stages"])
+
+
+def test_stream_times_the_follow_up_rewrite_only_when_there_is_history(signed_in):
+    import json
+
+    res = signed_in.post("/api/chat/stream", json={
+        "message": "Where is it?",
+        "history": [
+            {"role": "user", "content": "Tell me about the library"},
+            {"role": "assistant", "content": "It is the J. Paul Leonard Library."},
+        ],
+    })
+    done = json.loads(res.text.splitlines()[-1])
+    assert done["timings"]["stages"][0]["kind"] == "rewrite"
 
 
 def test_stream_requires_sign_in(client):

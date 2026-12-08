@@ -1,8 +1,10 @@
+import asyncio
 from types import SimpleNamespace
 
 import pytest
 
 from app.services import claude_service, page_fetch
+from app.services.timing import Timings
 
 PAGE = "https://www.sfsu.edu/departments/registrar"
 DOCS = [{
@@ -104,7 +106,15 @@ async def test_a_blocked_page_is_retried_in_the_headless_browser(served, monkeyp
     monkeypatch.setattr(page_fetch.page_browser, "enabled", lambda: True)
     monkeypatch.setattr(page_fetch.page_browser, "fetch", fake_browser)
 
-    assert await page_fetch.read_page(PAGE, [PAGE]) == "Read in the browser."
+    async def read():
+        # Its own task, like each lookup, so fetched_via starts empty.
+        text = await page_fetch.read_page(PAGE, [PAGE])
+        return text, page_fetch.fetched_via.get()
+
+    assert await asyncio.create_task(read()) == ("Read in the browser.", "browser")
+    assert opened == [PAGE]
+    # Read again: served from the cache, without the browser.
+    assert await asyncio.create_task(read()) == ("Read in the browser.", "cache")
     assert opened == [PAGE]
 
 
@@ -405,8 +415,16 @@ async def test_lookup_steps_are_recorded_with_their_outcome(live, monkeypatch):
         tool_call(PAGE, "r"),
     )
     steps = []
+    timings = Timings()
 
-    await claude_service._with_page_results({"messages": []}, response, [PAGE], 0, [], steps)
+    await claude_service._with_page_results(
+        {"messages": []}, response, [PAGE], 0, [], steps, timings
+    )
+
+    assert [(s["label"], s["kind"]) for s in timings.stages] == [
+        ("Searching sfsu.edu for “transcript fee”", "search"),
+        ("Reading www.sfsu.edu/departments/registrar", "page"),
+    ]
 
     assert steps == [
         {

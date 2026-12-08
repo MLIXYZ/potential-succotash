@@ -16,6 +16,7 @@ import { radius } from "../theme";
 import AnswerMarkdown from "./AnswerMarkdown";
 import { iconBadge, lookupIcon } from "./lookupIcons";
 import MapCard from "./MapCard";
+import ResponseTimingsBar from "./ResponseTimings";
 import type { ChatMessage, LookupStep } from "../types";
 
 // Only link http(s) URLs: sources come from scraped data, and a javascript:
@@ -140,6 +141,8 @@ export default function Message({ message }: { message: ChatMessage }) {
       >
         <AnswerMarkdown text={message.text} />
       </Paper>
+
+      {message.timings && <ResponseTimingsBar timings={message.timings} />}
 
       {message.location && <MapCard location={message.location} />}
 

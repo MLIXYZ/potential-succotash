@@ -1,6 +1,7 @@
 import asyncio
 import os
 import re
+import time
 from collections.abc import AsyncIterator
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -9,6 +10,7 @@ from anthropic import AsyncAnthropic
 
 from app.services import page_fetch
 from app.services.citations import strip_citations
+from app.services.timing import Timings, elapsed_ms
 
 CAMPUS_TZ = ZoneInfo("America/Los_Angeles")
 
@@ -424,24 +426,27 @@ async def _with_page_results(
     used: int,
     documents: list[dict],
     steps: list[dict] | None = None,
+    timings: Timings | None = None,
 ) -> dict:
     blocks = [block for block in response.content if block.type == "tool_use"]
 
-    async def lookup(block) -> str | None:
-        # All lookups Claude asked for in this round run at the same time.
-        if used >= MAX_PAGE_ROUNDS:
-            return None
-        args = block.input if isinstance(block.input, dict) else {}
-        url, query = args.get("url"), args.get("query")
-        if block.name == READ_PAGE_TOOL["name"] and isinstance(url, str):
-            return await page_fetch.read_page(url, pages)
-        if block.name == SEARCH_TOOL["name"] and isinstance(query, str):
-            return await page_fetch.search(query, str(args.get("site")), pages)
-        return None
+    async def lookup(block) -> tuple[str | None, int, str | None]:
+        # All lookups Claude asked for in this round run at the same time, each
+        # in its own task, so fetched_via is per lookup.
+        start = time.perf_counter()
+        text = None
+        if used < MAX_PAGE_ROUNDS:
+            args = block.input if isinstance(block.input, dict) else {}
+            url, query = args.get("url"), args.get("query")
+            if block.name == READ_PAGE_TOOL["name"] and isinstance(url, str):
+                text = await page_fetch.read_page(url, pages)
+            elif block.name == SEARCH_TOOL["name"] and isinstance(query, str):
+                text = await page_fetch.search(query, str(args.get("site")), pages)
+        return text, elapsed_ms(start), page_fetch.fetched_via.get()
 
-    texts = await asyncio.gather(*(lookup(block) for block in blocks))
+    looked_up = await asyncio.gather(*(lookup(block) for block in blocks))
     results = []
-    for block, text in zip(blocks, texts):
+    for block, (text, ms, via) in zip(blocks, looked_up):
         args = block.input if isinstance(block.input, dict) else {}
         content = PAGE_UNAVAILABLE
         failed = True
@@ -465,6 +470,11 @@ async def _with_page_results(
         described = _describe(block)
         if steps is not None and described and used < MAX_PAGE_ROUNDS:
             steps.append({"label": described[0], "url": described[1], "ok": not failed})
+        if timings is not None and described and used < MAX_PAGE_ROUNDS:
+            kind = "search" if block.name == SEARCH_TOOL["name"] else "page"
+            if via in ("browser", "cache"):
+                kind = via
+            timings.add(described[0], kind, ms)
         results.append({
             "type": "tool_result",
             "tool_use_id": block.id,
@@ -526,14 +536,17 @@ class AnswerStream:
         timezone: str | None = None,
         history: list[dict] | None = None,
         distances: list[str] | None = None,
+        timings: Timings | None = None,
     ) -> None:
         self._args = (question, documents, timezone, history, distances)
         self.answer = ""
         self.steps: list[dict] = []
+        self.timings = timings if timings is not None else Timings()
 
     async def deltas(self) -> AsyncIterator[str]:
         if _use_mock():
-            self.answer = await generate_answer(*self._args)
+            with self.timings.stage("Writing the answer", "model"):
+                self.answer = await generate_answer(*self._args)
             for piece in re.findall(r"\S+\s*", self.answer):
                 yield piece
             return
@@ -543,17 +556,26 @@ class AnswerStream:
             api_key=os.environ["ANTHROPIC_API_KEY"], timeout=REQUEST_TIMEOUT_SECONDS
         ) as client:
             for used in range(MAX_PAGE_ROUNDS + 2):
+                # Measured to the end of the round, including time the reader
+                # spends receiving the streamed text.
+                start = time.perf_counter()
                 async with client.messages.stream(**request) as stream:
                     async for text in stream.text_stream:
                         yield text
                     response = await stream.get_final_message()
-                if response.stop_reason != "tool_use":
+                choosing = response.stop_reason == "tool_use"
+                self.timings.add(
+                    "Choosing what to look up" if choosing else "Writing the answer",
+                    "model",
+                    elapsed_ms(start),
+                )
+                if not choosing:
                     break
                 yield RESET
                 if used < MAX_PAGE_ROUNDS:
                     for label in _activities(response):
                         yield label
                 request = await _with_page_results(
-                    request, response, pages, used, self._args[1], self.steps
+                    request, response, pages, used, self._args[1], self.steps, self.timings
                 )
         self.answer = _final_answer(response)

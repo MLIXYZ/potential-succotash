@@ -1,7 +1,7 @@
 // Backend contract (backend/app/main.py), requires a signed-in session cookie:
 //   POST /api/chat  { message, history?: [{ role, content }], timezone? }  ->  { answer, sources: [{ title, url }], location? }
 //   POST /api/chat/stream  same request  ->  the same reply as it is written, one JSON object per line:
-//     { type: "delta", text } (or { type: "reset" }: discard the text so far; { type: "status", text }: what it is looking up), then { type: "done", answer, sources, location? }, or { type: "error" }
+//     { type: "delta", text } (or { type: "reset" }: discard the text so far; { type: "status", text }: what it is looking up), then { type: "done", answer, sources, location?, steps?, timings }, or { type: "error" }
 // `sources` lists only the documents the answer cites. `location` is sent for
 // "where is ..." questions that match a verified campus building.
 
@@ -35,11 +35,37 @@ export interface LookupStep {
   ok: boolean;
 }
 
+// How long one step of answering took (backend/app/services/timing.py).
+export type StageKind =
+  | "rewrite" // turning a follow-up into a standalone question
+  | "rag" // the database search
+  | "places" // OpenStreetMap place lookup for how-far questions
+  | "model" // one Claude round: choosing lookups or writing the answer
+  | "page" // reading a page with a plain request
+  | "browser" // reading a page with the headless browser
+  | "search" // searching an SFSU site
+  | "cache"; // a page read earlier, from the lookup cache
+
+export interface Stage {
+  label: string;
+  kind: StageKind | string;
+  ms: number;
+}
+
+// `totalMs` is the wait the user saw, measured in the browser from sending
+// to the finished answer; `serverMs` and `stages` come from the backend.
+export interface ResponseTimings {
+  totalMs: number;
+  serverMs?: number;
+  stages: Stage[];
+}
+
 export interface ChatResponse {
   answer: string;
   sources?: Source[];
   location?: MapLocation;
   steps?: LookupStep[];
+  timings?: { total_ms: number; stages: Stage[] };
 }
 
 export type ChatMessage =
@@ -50,6 +76,7 @@ export type ChatMessage =
       sources?: Source[];
       location?: MapLocation;
       steps?: LookupStep[];
+      timings?: ResponseTimings;
     };
 
 // Auth contract (backend/app/auth.py). There is no signup: the team creates
