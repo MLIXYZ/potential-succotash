@@ -32,8 +32,8 @@ function pickFace(last: number | null) {
   return choices[Math.floor(Math.random() * choices.length)];
 }
 
-const WIDTH = 144;
-const HEIGHT = 240;
+const WIDTH = 158;
+const HEIGHT = 264;
 
 // The picture's middle sits on the page's corner, so with the tilt the body
 // runs diagonally out of the corner and the chest is right at the edge.

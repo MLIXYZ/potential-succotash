@@ -112,8 +112,8 @@ export default function StartScreen({ onSend, disabled }: StartScreenProps) {
           component="img"
           src="/icon-192.png"
           alt=""
-          width={72}
-          height={72}
+          width={96}
+          height={96}
           sx={{ display: "block", mx: "auto", mb: 1.5 }}
         />
         <Typography
