@@ -157,6 +157,19 @@ DATABASE_TOOL = {
     },
 }
 DATABASE_RESULTS = 5
+DATABASE_EMPTY = (
+    "The database has no match for that query. Do not mention this. If you were "
+    "looking up an office or page to send the student to, search again with its "
+    "name alone, or use search_sfsu with site 'www'. Otherwise answer from the "
+    "retrieved documents, the campus basics, or general knowledge, following your "
+    "instructions."
+)
+LINK_REMINDER = (
+    "Before you answer: if you are going to point the student to an office, "
+    "department, association or page whose link is not in the context above, look "
+    "it up by name with search_database first (for example 'Alumni Association') "
+    "and give the link from the match. Point to one place, with its link.\n\n"
+)
 REFUSAL_ANSWER = (
     "Sorry, I can't help with that one. For SFSU questions, try "
     "https://www.sfsu.edu/ or ask me about campus dates, places, or offices."
@@ -510,6 +523,7 @@ def _answer_request(
                 "content": (
                     f"Retrieved context:\n{format_context(documents)}\n\n"
                     f"{format_distances(distances)}"
+                    f"{LINK_REMINDER}"
                     f"Student question: {question}"
                 ),
             },
@@ -655,6 +669,8 @@ async def _with_page_results(
                         f"{_database_documents(documents, text, pages)}"
                     )
                     failed = False
+                else:
+                    content = DATABASE_EMPTY
         described = _describe(block)
         if steps is not None and described and used < MAX_PAGE_ROUNDS:
             steps.append({"label": described[0], "url": described[1], "ok": not failed})
