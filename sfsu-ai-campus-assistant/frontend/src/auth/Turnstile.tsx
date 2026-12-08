@@ -69,5 +69,11 @@ export default function Turnstile({
     };
   }, [siteKey]);
 
-  return <div ref={ref} />;
+  // Cloudflare draws a fixed-width (300px) box; center it in the form column.
+  // minHeight reserves its 65px so the button below doesn't jump when it loads.
+  return (
+    <div style={{ display: "flex", justifyContent: "center", minHeight: 65 }}>
+      <div ref={ref} />
+    </div>
+  );
 }
