@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "./App";
 import { ChatError, sendMessage as realSendMessage } from "./api";
@@ -64,6 +64,29 @@ describe("App", () => {
       expect.any(Function),
       expect.any(Function),
     );
+  });
+
+  it("has the mascot think until the answer starts, talk through it, then rest", async () => {
+    let stream: (text: string) => void = () => {};
+    let finish: (reply: { answer: string }) => void = () => {};
+    sendMessage.mockImplementation((_message, _previous, _signal, onText) => {
+      stream = (text) => onText?.(text);
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+    render(<App />);
+    const mood = () => screen.getByTestId("mascot").dataset.mood;
+    expect(mood()).toBe("idle");
+
+    await ask("library hours?");
+    expect(mood()).toBe("thinking");
+
+    act(() => stream("The library"));
+    expect(mood()).toBe("talking");
+
+    await act(async () => finish({ answer: "The library is open." }));
+    expect(mood()).toBe("idle");
   });
 
   it("shows the answer as it streams in, then the final reply", async () => {

@@ -330,8 +330,9 @@ export default function App() {
           <Composer onSend={handleSend} disabled={loading} autoFocus />
         </>
       )}
-      {/* Talks (flaps its mouth) while answer text is arriving. */}
-      <Mascot talking={streaming} />
+      {/* Thinks (bounces) from sending until the answer starts, then talks
+          (flaps its mouth) while the answer text is arriving. */}
+      <Mascot mood={streaming ? "talking" : loading ? "thinking" : "idle"} />
       <Box aria-live="polite" sx={visuallyHidden}>
         {announcement}
       </Box>
