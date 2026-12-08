@@ -47,8 +47,9 @@ PROFILE_URL = "https://www.sfsu.edu/faculty-staff/{}"
 CLASS_SITE = "classes"
 CLASS_SEARCH_URL = (
     "https://webapps.sfsu.edu/public/classservices/classsearch/results"
-    "?term={}&classCategory=REG&subject={}"
+    "?term={}&classCategory=REG"
 )
+MAX_INSTRUCTOR_CHARS = 40
 CLASS_RESULTS_URL = "https://webapps.sfsu.edu/public/classservices/searchresultsjson"
 MAX_CLASS_ROWS = 40
 TERM_DIGITS = {"winter": 1, "spring": 3, "summer": 5, "fall": 7}
@@ -310,13 +311,26 @@ def class_course(query: str) -> tuple[str, str] | None:
     return found[1].upper(), (found[2] or "").upper()
 
 
-def class_search_url(query: str, term: str | None = None) -> str | None:
+def class_instructor(instructor: str | None) -> str:
+    return " ".join((instructor or "").split())[:MAX_INSTRUCTOR_CHARS]
+
+
+def class_search_url(
+    query: str, term: str | None = None, instructor: str | None = None
+) -> str | None:
     course = class_course(query)
-    if course is None:
+    name = class_instructor(instructor)
+    if course is None and not name:
         return None
-    subject, number = course
-    url = CLASS_SEARCH_URL.format(class_term(term)[0], quote_plus(subject))
-    return f"{url}&categoryNumber={quote_plus(number)}" if number else url
+    url = CLASS_SEARCH_URL.format(class_term(term)[0])
+    if course:
+        subject, number = course
+        url += f"&subject={quote_plus(subject)}"
+        if number:
+            url += f"&categoryNumber={quote_plus(number)}"
+    if name:
+        url += f"&instructorLastName={quote_plus(name)}"
+    return url
 
 
 def _cell(value) -> str:
@@ -374,8 +388,10 @@ async def _fetch_classes(url: str) -> list | None:
     return rows if isinstance(rows, list) else None
 
 
-async def class_search(query: str, term: str | None, allowed: list[str]) -> str | None:
-    url = class_search_url(query, term)
+async def class_search(
+    query: str, term: str | None, allowed: list[str], instructor: str | None = None
+) -> str | None:
+    url = class_search_url(query, term, instructor)
     if url is None:
         return None
     cached = _cache.get(url)
@@ -397,19 +413,27 @@ async def class_search(query: str, term: str | None, allowed: list[str]) -> str 
         _cache[url] = (time.monotonic(), rows)
     if url not in allowed:
         allowed.append(url)
-    course = " ".join(class_course(query)).strip()
-    heading = f"Class schedule for {course}, {class_term(term)[1]}:\nPage: {url}"
+    course = " ".join(class_course(query) or ()).strip()
+    name = class_instructor(instructor)
+    taught = f"instructor {name}" if name else ""
+    subject = ", ".join(part for part in (course, taught) if part)
+    heading = f"Class schedule for {subject}, {class_term(term)[1]}:\nPage: {url}"
     lines = [line for line in (_class_row(row, allowed) for row in rows[:MAX_CLASS_ROWS]) if line]
     if not lines:
+        if name:
+            wanted = f"{course} sections" if course else "sections"
+            return f"{heading}\nNo {wanted} with instructor {name} are listed for this term."
         return f"{heading}\nNo sections of {course} are listed for this term."
     if len(rows) > MAX_CLASS_ROWS:
         lines.append(f"({len(rows) - MAX_CLASS_ROWS} more sections are on the page.)")
     return "\n".join([heading, f"{len(rows)} sections listed:", *lines])
 
 
-def search_url(query: str, site: str, term: str | None = None) -> str | None:
+def search_url(
+    query: str, site: str, term: str | None = None, instructor: str | None = None
+) -> str | None:
     if site == CLASS_SITE:
-        return class_search_url(query, term)
+        return class_search_url(query, term, instructor)
     query = " ".join(query.split())[:MAX_QUERY_CHARS]
     if not query or site not in SEARCH_URLS:
         return None
@@ -417,10 +441,14 @@ def search_url(query: str, site: str, term: str | None = None) -> str | None:
 
 
 async def search(
-    query: str, site: str, allowed: list[str], term: str | None = None
+    query: str,
+    site: str,
+    allowed: list[str],
+    term: str | None = None,
+    instructor: str | None = None,
 ) -> str | None:
     if site == CLASS_SITE:
-        return await class_search(query, term, allowed)
+        return await class_search(query, term, allowed, instructor)
     query = " ".join(query.split())[:MAX_QUERY_CHARS]
     if not query or site not in SEARCH_URLS:
         return None

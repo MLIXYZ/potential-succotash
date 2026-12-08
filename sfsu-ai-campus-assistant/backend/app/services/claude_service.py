@@ -104,9 +104,14 @@ SEARCH_TOOL = {
         "be a course ID, subject plus number, such as 'CSC 220' (a subject alone, "
         "'CSC', lists every class in it, and is only for when the student asks for "
         "the whole subject), and term is the semester, such as 'Spring 2027'; when "
-        "the student names no term, leave it out and the upcoming one is used. If the "
-        "student wants class sections but has not given a course ID, do not search: "
-        "ask them for it, like CSC-220. A 'classes' result is the schedule page "
+        "the student names no term, leave it out and the upcoming one is used. To "
+        "find what an instructor is teaching, set instructor to their last name only, "
+        "such as 'Corneillet': with an empty query ('') it lists all of their "
+        "sections in the term, and with a course ID it lists their sections of that "
+        "course. If the "
+        "student wants class sections but has given neither a course ID nor an "
+        "instructor, do not search: "
+        "ask them for a course ID, like CSC-220. A 'classes' result is the schedule page "
         "itself with a document number: cite it directly, and say which term it is "
         "for. Counts toward the same four-lookup limit as read_page."
     ),
@@ -121,6 +126,10 @@ SEARCH_TOOL = {
             "term": {
                 "type": "string",
                 "description": "Only for site 'classes': the semester, such as 'Fall 2026'.",
+            },
+            "instructor": {
+                "type": "string",
+                "description": "Only for site 'classes': the instructor's last name.",
             },
         },
         "required": ["query", "site"],
@@ -389,7 +398,7 @@ the Purdue OWL citation guide, arXiv, PubMed, PubMed Central, ERIC and DOI links
 in a headless Chrome browser; follow links on them, \
 and search the SFSU website, the \
 Academic Bulletin, the faculty and staff directory and the class schedule (by \
-course ID, such as CSC 220, and term), up to four lookups per question.
+course ID, such as CSC 220, or instructor's last name, and term), up to four lookups per question.
 - Maps: for where-is questions you show the building on an OpenStreetMap map, and \
 for how-far questions you give the straight-line distance and draw both places.
 - The app: a React and Material UI front end, a Python FastAPI back end, answers \
@@ -642,7 +651,9 @@ async def _with_page_results(
                 text = await page_fetch.read_page(url, pages)
             elif block.name == SEARCH_TOOL["name"] and isinstance(query, str):
                 if args.get("site") == page_fetch.CLASS_SITE:
-                    text = await page_fetch.class_search(query, _term(args), pages)
+                    text = await page_fetch.class_search(
+                        query, _term(args), pages, _instructor(args)
+                    )
                 else:
                     text = await page_fetch.search(query, str(args.get("site")), pages)
             elif block.name == DATABASE_TOOL["name"] and isinstance(query, str):
@@ -667,7 +678,7 @@ async def _with_page_results(
                     failed = False
             elif block.name == SEARCH_TOOL["name"] and isinstance(query, str):
                 if text and args.get("site") == page_fetch.CLASS_SITE:
-                    url = page_fetch.class_search_url(query, _term(args))
+                    url = page_fetch.class_search_url(query, _term(args), _instructor(args))
                     number = _page_document(documents, url, text.split(":\n", 1)[0])
                     content = (
                         f"This page is document [{number}]. Put [{number}] after every "
@@ -760,6 +771,11 @@ def _term(args: dict) -> str | None:
     return term if isinstance(term, str) else None
 
 
+def _instructor(args: dict) -> str | None:
+    instructor = args.get("instructor")
+    return instructor if isinstance(instructor, str) else None
+
+
 def _describe(block) -> tuple[str, str | None] | None:
     if block.type != "tool_use" or not isinstance(block.input, dict):
         return None
@@ -770,8 +786,13 @@ def _describe(block) -> tuple[str, str | None] | None:
     if block.name == SEARCH_TOOL["name"] and isinstance(query, str):
         site = block.input.get("site")
         place = _SEARCH_PLACES.get(site, "sfsu.edu")
-        label = f"Searching {place} for “{query[:ACTIVITY_CHARS]}”"
-        return label, page_fetch.search_url(query, str(site), _term(block.input))
+        instructor = _instructor(block.input) if site == page_fetch.CLASS_SITE else None
+        wanted = " ".join(query.split())
+        if instructor:
+            taught = f"instructor {page_fetch.class_instructor(instructor)}"
+            wanted = f"{wanted}, {taught}" if wanted else taught
+        label = f"Searching {place} for “{wanted[:ACTIVITY_CHARS]}”"
+        return label, page_fetch.search_url(query, str(site), _term(block.input), instructor)
     if block.name == DATABASE_TOOL["name"] and isinstance(query, str):
         return f"Searching the SFSU database for “{query[:ACTIVITY_CHARS]}”", None
     return None

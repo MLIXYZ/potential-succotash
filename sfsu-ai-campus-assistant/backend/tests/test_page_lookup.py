@@ -703,8 +703,87 @@ async def test_class_search_lists_the_sections_and_caches_them(monkeypatch):
     assert await page_fetch.class_search("which classes", "2273", []) is None
 
 
+INSTRUCTOR_URL = (
+    "https://webapps.sfsu.edu/public/classservices/classsearch/results"
+    "?term=2273&classCategory=REG&instructorLastName=Corneillet"
+)
+
+
+def test_class_search_builds_the_schedule_link_for_an_instructor():
+    assert page_fetch.class_search_url("", "Spring 2027", "Corneillet") == INSTRUCTOR_URL
+    assert page_fetch.search_url("", "classes", "2273", " Corneillet ") == INSTRUCTOR_URL
+    assert page_fetch.class_search_url("who teaches", "2273", "Corneillet") == INSTRUCTOR_URL
+    assert page_fetch.class_search_url("CSC 220", "2273", "De La Cruz") == (
+        CLASS_URL + "&instructorLastName=De+La+Cruz"
+    )
+    assert page_fetch.class_search_url("", "2273", "  ") is None
+    assert page_fetch.class_search_url("", "2273") is None
+
+
+async def test_class_search_lists_an_instructors_sections(monkeypatch):
+    calls = []
+    rows = [CLASS_ROW]
+
+    async def fake_classes(url):
+        calls.append(url)
+        return rows
+
+    monkeypatch.setattr(page_fetch, "_fetch_classes", fake_classes)
+    page_fetch._cache.clear()
+    allowed = []
+
+    found = await page_fetch.search("", "classes", allowed, "Spring 2027", "Corneillet")
+
+    assert found.startswith(
+        f"Class schedule for instructor Corneillet, Spring 2027:\nPage: {INSTRUCTOR_URL}\n"
+        "1 sections listed:\n- CSC 220 [01] Data Structures"
+    )
+    assert calls == [INSTRUCTOR_URL]
+    assert allowed[0] == INSTRUCTOR_URL
+
+    page_fetch._cache.clear()
+    rows = []
+    assert "No sections with instructor Corneillet" in await page_fetch.class_search(
+        "", "2273", [], "Corneillet"
+    )
+    assert "No CSC 220 sections with instructor Ta" in await page_fetch.class_search(
+        "CSC 220", "2273", [], "Ta"
+    )
+    page_fetch._cache.clear()
+
+
+async def test_an_instructor_class_search_is_passed_through_and_described(monkeypatch):
+    seen = []
+
+    async def fake_class_search(query, term, allowed, instructor=None):
+        seen.append((query, term, instructor))
+        return f"Class schedule for instructor Corneillet, Spring 2027:\nPage: {INSTRUCTOR_URL}"
+
+    monkeypatch.setattr(page_fetch, "class_search", fake_class_search)
+    response = reply(
+        "tool_use",
+        SimpleNamespace(
+            type="tool_use", id="c", name="search_sfsu",
+            input={"query": "", "site": "classes", "instructor": "Corneillet"},
+        ),
+    )
+    documents, steps = [], []
+
+    await claude_service._with_page_results(
+        {"messages": []}, response, [], 0, documents, steps, Timings()
+    )
+
+    assert seen == [("", None, "Corneillet")]
+    assert documents[0]["source"] == INSTRUCTOR_URL
+    assert steps == [{
+        "label": "Searching the class schedule for “instructor Corneillet”",
+        "url": INSTRUCTOR_URL,
+        "ok": True,
+    }]
+
+
 async def test_a_class_search_result_is_a_citable_document(monkeypatch):
-    async def fake_class_search(query, term, allowed):
+    async def fake_class_search(query, term, allowed, instructor=None):
         return f"Class schedule for CSC 220, Spring 2027:\nPage: {CLASS_URL}\n- CSC 220 [01]"
 
     monkeypatch.setattr(page_fetch, "class_search", fake_class_search)
