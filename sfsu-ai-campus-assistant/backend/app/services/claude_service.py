@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import re
 import time
@@ -11,6 +12,8 @@ from anthropic import AsyncAnthropic
 from app.services import page_fetch
 from app.services.citations import strip_citations
 from app.services.timing import Timings, elapsed_ms
+
+logger = logging.getLogger(__name__)
 
 CAMPUS_TZ = ZoneInfo("America/Los_Angeles")
 
@@ -28,6 +31,12 @@ FOLLOW_HINT = (
     "answer by pointing the student to that link."
 )
 MAX_PAGE_ROUNDS = 4
+# Prompt caching: a request may carry at most 4 cache points. One is on the
+# system prompt; the first CACHED_ROUNDS lookup rounds add one each on their
+# tool results, so the next round re-reads everything before them from the
+# cache. Later rounds still read from the newest of those.
+CACHE = {"type": "ephemeral"}
+CACHED_ROUNDS = 3
 ACTIVITY_CHARS = 80
 RESET = "\x00reset"
 PAGE_UNAVAILABLE = (
@@ -273,18 +282,37 @@ on the cited page.
 """
 
 
-def system_prompt(tz: ZoneInfo = CAMPUS_TZ, now: datetime | None = None) -> str:
+def _date_line(tz: ZoneInfo, now: datetime | None) -> str:
     now = (now or datetime.now(tz)).astimezone(tz)
     today = f"{now:%A, %B} {now.day}, {now.year}"
     note = (
         "" if tz.key == CAMPUS_TZ.key
         else " (the student's time zone; campus is in San Francisco)"
     )
+    return f"Today's date: {today}, {tz.key}{note}"
+
+
+def _fixed_instructions() -> str:
     model = os.getenv("CLAUDE_MODEL") or "Claude"
-    return (
-        f"{SYSTEM_PROMPT}\n{ABOUT.format(model=model)}\n"
-        f"Today's date: {today}, {tz.key}{note}"
-    )
+    return f"{SYSTEM_PROMPT}\n{ABOUT.format(model=model)}"
+
+
+def system_prompt(tz: ZoneInfo = CAMPUS_TZ, now: datetime | None = None) -> str:
+    return f"{_fixed_instructions()}\n{_date_line(tz, now)}"
+
+
+def system_blocks(tz: ZoneInfo = CAMPUS_TZ, now: datetime | None = None) -> list[dict]:
+    """The system prompt as sent: the fixed instructions first, marked for
+    prompt caching, then the date, which changes daily and by time zone.
+
+    Tools render before the system prompt, so the cached prefix is the tool
+    definitions plus the fixed instructions, the same bytes for every student.
+    It is cached on Anthropic's side for this API account only; nothing about
+    it is sent back to the student."""
+    return [
+        {"type": "text", "text": _fixed_instructions(), "cache_control": CACHE},
+        {"type": "text", "text": _date_line(tz, now)},
+    ]
 
 
 def format_context(documents: list[dict]) -> str:
@@ -369,6 +397,7 @@ async def generate_answer(
     ) as client:
         for used in range(MAX_PAGE_ROUNDS + 2):
             response = await client.messages.create(**request)
+            _log_cache(response)
             if response.stop_reason != "tool_use":
                 break
             request = await _with_page_results(request, response, pages, used, documents)
@@ -387,7 +416,7 @@ def _answer_request(
         "model": os.environ["CLAUDE_MODEL"],
         "max_tokens": MAX_OUTPUT_TOKENS,
         "output_config": {"effort": os.getenv("ASSISTANT_CLAUDE_EFFORT", DEFAULT_EFFORT)},
-        "system": system_prompt(resolve_timezone(timezone)),
+        "system": system_blocks(resolve_timezone(timezone)),
         "messages": [
             *history_messages(history),
             {
@@ -481,6 +510,8 @@ async def _with_page_results(
             "content": content,
             "is_error": failed,
         })
+    if results and used < CACHED_ROUNDS:
+        results[-1]["cache_control"] = CACHE
     return {
         **request,
         "messages": [
@@ -489,6 +520,20 @@ async def _with_page_results(
             {"role": "user", "content": results},
         ],
     }
+
+
+def _log_cache(response) -> None:
+    # Token counts only, never prompt text: cache_read > 0 means the cached
+    # prefix was reused; cache_write > 0 means this call stored it.
+    usage = getattr(response, "usage", None)
+    if usage is not None:
+        logger.info(
+            "Claude call: input=%s cache_read=%s cache_write=%s output=%s",
+            getattr(usage, "input_tokens", None),
+            getattr(usage, "cache_read_input_tokens", None),
+            getattr(usage, "cache_creation_input_tokens", None),
+            getattr(usage, "output_tokens", None),
+        )
 
 
 def _final_answer(response) -> str:
@@ -563,6 +608,7 @@ class AnswerStream:
                     async for text in stream.text_stream:
                         yield text
                     response = await stream.get_final_message()
+                _log_cache(response)
                 choosing = response.stop_reason == "tool_use"
                 self.timings.add(
                     "Choosing what to look up" if choosing else "Writing the answer",
