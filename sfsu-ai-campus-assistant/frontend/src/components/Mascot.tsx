@@ -35,11 +35,12 @@ function pickFace(last: number | null) {
 const WIDTH = 158;
 const HEIGHT = 264;
 
-// The picture's middle sits on the page's corner, so with the tilt the body
-// runs diagonally out of the corner and the chest is right at the edge.
-// While idle it sinks back along its body until only the head peeks out;
-// while talking it bobs in and out by a little.
-// Both are a share of the height.
+// The picture's middle starts on the page's corner, so with the tilt the body
+// runs diagonally out of the corner. It's moved out along its body far enough
+// that, even resting, the SF on its chest shows.
+// Resting it sinks back a little; while talking it pops out further and bobs
+// in and out. All are a share of the height.
+const OUT = 40;
 const IDLE_SINK = 20;
 // Hovered while resting: comes up to show off its face.
 const HOVER_SINK = 8;
@@ -124,7 +125,7 @@ export default function Mascot({ mood }: { mood: MascotMood }) {
         zIndex: 2,
         width: WIDTH,
         height: HEIGHT,
-        transform: "rotate(45deg)",
+        transform: `rotate(45deg) translateY(-${OUT}%)`,
         transformOrigin: "50% 50%",
         display: { xs: "none", lg: "block" },
       }}
