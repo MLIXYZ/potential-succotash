@@ -10,8 +10,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from anthropic import AsyncAnthropic
 
-from app.services import page_fetch
-from app.services.citations import strip_citations
+from app.services import page_fetch, rag_service
+from app.services.citations import group_by_source, strip_citations
 from app.services.timing import Timings, elapsed_ms
 
 logger = logging.getLogger(__name__)
@@ -127,6 +127,36 @@ SEARCH_TOOL = {
         "additionalProperties": False,
     },
 }
+DATABASE_TOOL = {
+    "name": "search_database",
+    "description": (
+        "Search the assistant's own database of facts collected from official SFSU "
+        "pages, the same database the retrieved documents came from, with words of "
+        "your choosing. The retrieved documents were found by searching for the "
+        "student's question as written, so anything the question did not name is "
+        "missing from them. Use this to look up an office, department, association, "
+        "program, building or service by name, above all one you are about to send "
+        "the student to, so you can give its page and contact details, and to look up "
+        "a second topic the question only touches on. The query is a name or a few "
+        "keywords, such as 'Alumni Association' or 'transcript fee', not a sentence. "
+        "It is fast: try it before search_sfsu. Each match is a numbered document "
+        "with a Source link, cited like any retrieved document; you may open a Source "
+        "with read_page for more detail. Counts toward the same four-lookup limit as "
+        "read_page."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "A name or a few keywords, such as 'Alumni Association'.",
+            }
+        },
+        "required": ["query"],
+        "additionalProperties": False,
+    },
+}
+DATABASE_RESULTS = 5
 REFUSAL_ANSWER = (
     "Sorry, I can't help with that one. For SFSU questions, try "
     "https://www.sfsu.edu/ or ask me about campus dates, places, or offices."
@@ -174,8 +204,9 @@ SYSTEM_PROMPT = (
     "of them, not even to say what they don't cover. The student can't see the "
     "documents or their numbers, so never write 'Document [1]' or 'the documents': "
     "state the fact and put the marker after it, or say 'SFSU's building list' or "
-    "similar. A page you read with read_page is a document too, and the same rules "
-    "apply. When it isn't an SFSU page, say where the facts came from by naming the "
+    "similar. A page you read with read_page is a document too, and so is each "
+    "search_database match: the same rules apply. "
+    "When it isn't an SFSU page, say where the facts came from by naming the "
     "site (for example 'from its arXiv page'), not as general knowledge.\n"
     "If the student's message includes a link you can open (an approved site, or an "
     "SFSU link), read it with read_page before answering and take the details from "
@@ -190,10 +221,11 @@ SYSTEM_PROMPT = (
     "entry in the campus basics (for a person, the directory search link with their "
     "surname filled in). Never fall back to the https://www.sfsu.edu/ home page when "
     "something more specific exists, and don't offer a link you have no reason to "
-    "think is relevant. Before you send a student to an office or department whose "
-    "page you don't have, find its page with search_sfsu (site 'www', the office's "
-    "name as the query) and give that link; use the departments A-Z list only when "
-    "the search doesn't find the office. "
+    "think is relevant. Never name an office, department, association or page as the "
+    "place to go without its link. When you don't have that link, look the office up "
+    "by name with search_database, then with search_sfsu (site 'www') if the "
+    "database doesn't have it, and give the link you find; use the departments A-Z "
+    "list only when neither finds the office. "
     "When you couldn't find something, say so in one sentence and "
     "give that one best next step; don't ask the student to supply more details so "
     "you can try again, and don't list several generic options.\n"
@@ -312,7 +344,8 @@ and don't send them to SFSU offices about this app's data.
 Each row is embedded with the Qwen3-Embedding-0.6B model (1024-dimension vectors), \
 run locally on the server's CPU through llama.cpp. Search is hybrid: vector \
 similarity plus PostgreSQL full-text keyword search, merged with reciprocal rank \
-fusion, and the top ten rows are passed to you.
+fusion, and the top ten rows are passed to you. You can search the database again \
+with your own words when the first matches miss something.
 - What the database covers: campus buildings and what is in them, departments and \
 offices, colleges and schools, student services, academic programs from the \
 Bulletin, academic policies, the academic calendar and holidays, final exam \
@@ -483,8 +516,41 @@ def _answer_request(
         ],
     }
     if page_fetch.enabled():
-        request["tools"] = [READ_PAGE_TOOL, SEARCH_TOOL]
+        request["tools"] = [READ_PAGE_TOOL, SEARCH_TOOL, DATABASE_TOOL]
+    else:
+        request["tools"] = [DATABASE_TOOL]
     return request, pages
+
+
+async def _database_search(query: str) -> list[dict] | None:
+    try:
+        found = group_by_source(await rag_service.retrieve_documents(query))
+    except rag_service.RetrievalError:
+        logger.warning("Database lookup failed", exc_info=True)
+        return None
+    return found[:DATABASE_RESULTS] or None
+
+
+def _database_documents(documents: list[dict], found: list[dict], pages: list[str]) -> str:
+    matches = []
+    for doc in found:
+        number = next(
+            (n for n, known in enumerate(documents, start=1) if known["source"] == doc["source"]),
+            None,
+        )
+        if number is None:
+            documents.append(doc)
+            number = len(documents)
+        else:
+            buildings = documents[number - 1].setdefault("buildings", [])
+            buildings += [b for b in doc["buildings"] if b not in buildings]
+        matches.append(
+            f"[{number}] {doc['title']}\nSource: {doc['source']}\nContent:\n{doc['content']}"
+        )
+    for url in page_fetch.allowed_urls(found):
+        if url not in pages:
+            pages.append(url)
+    return "\n\n".join(matches)
 
 
 def _approved_page_title(url: str) -> str:
@@ -530,7 +596,7 @@ async def _with_page_results(
 ) -> dict:
     blocks = [block for block in response.content if block.type == "tool_use"]
 
-    async def lookup(block) -> tuple[str | None, int, str | None]:
+    async def lookup(block) -> tuple[str | list[dict] | None, int, str | None]:
         # All lookups Claude asked for in this round run at the same time, each
         # in its own task, so fetched_via is per lookup.
         start = time.perf_counter()
@@ -545,6 +611,8 @@ async def _with_page_results(
                     text = await page_fetch.class_search(query, _term(args), pages)
                 else:
                     text = await page_fetch.search(query, str(args.get("site")), pages)
+            elif block.name == DATABASE_TOOL["name"] and isinstance(query, str):
+                text = await _database_search(query)
         return text, elapsed_ms(start), page_fetch.fetched_via.get()
 
     looked_up = await asyncio.gather(*(lookup(block) for block in blocks))
@@ -578,12 +646,23 @@ async def _with_page_results(
                         f"and cite that page):\n{text}"
                     )
                     failed = False
+            elif block.name == DATABASE_TOOL["name"] and isinstance(query, str):
+                if text:
+                    content = (
+                        "Database matches. Each is a numbered document: put its number "
+                        "after every fact you take from it, and give its Source link "
+                        "when you send the student there.\n\n"
+                        f"{_database_documents(documents, text, pages)}"
+                    )
+                    failed = False
         described = _describe(block)
         if steps is not None and described and used < MAX_PAGE_ROUNDS:
             steps.append({"label": described[0], "url": described[1], "ok": not failed})
         if timings is not None and described and used < MAX_PAGE_ROUNDS:
             kind = "search" if block.name == SEARCH_TOOL["name"] else "page"
-            if via in ("browser", "cache"):
+            if block.name == DATABASE_TOOL["name"]:
+                kind = "rag"
+            elif via in ("browser", "cache"):
                 kind = via
             timings.add(described[0], kind, ms)
         results.append({
@@ -657,6 +736,8 @@ def _describe(block) -> tuple[str, str | None] | None:
         place = _SEARCH_PLACES.get(site, "sfsu.edu")
         label = f"Searching {place} for “{query[:ACTIVITY_CHARS]}”"
         return label, page_fetch.search_url(query, str(site), _term(block.input))
+    if block.name == DATABASE_TOOL["name"] and isinstance(query, str):
+        return f"Searching the SFSU database for “{query[:ACTIVITY_CHARS]}”", None
     return None
 
 

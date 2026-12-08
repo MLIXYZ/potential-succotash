@@ -270,7 +270,11 @@ async def test_claude_can_read_a_page_then_answer(live):
 
     assert answer == "Transcripts cost $10 [1]."
     assert read == [PAGE]
-    assert sent[0]["tools"] == [claude_service.READ_PAGE_TOOL, claude_service.SEARCH_TOOL]
+    assert sent[0]["tools"] == [
+        claude_service.READ_PAGE_TOOL,
+        claude_service.SEARCH_TOOL,
+        claude_service.DATABASE_TOOL,
+    ]
     result = sent[1]["messages"][-1]["content"][0]
     assert result["tool_use_id"] == "toolu_1"
     assert result["is_error"] is False
@@ -353,8 +357,101 @@ async def test_tools_are_offered_even_without_documents_unless_switched_off(live
     monkeypatch.setenv("PAGE_LOOKUP", "false")
     await claude_service.generate_answer("q", DOCS)
 
-    assert len(sent[0]["tools"]) == 2
-    assert "tools" not in sent[1]
+    assert len(sent[0]["tools"]) == 3
+    assert sent[1]["tools"] == [claude_service.DATABASE_TOOL]
+
+
+ALUMNI = "https://www.sfsu.edu/departments/alumni-relations-and-university-engagement"
+ALUMNI_CHUNK = {
+    "title": "Alumni Relations and University Engagement",
+    "content": "email: alumni@sfsu.edu",
+    "source": ALUMNI,
+    "score": 0.6,
+    "building": None,
+}
+
+
+def database_call(query, call_id="d1"):
+    return SimpleNamespace(
+        type="tool_use", id=call_id, name="search_database", input={"query": query}
+    )
+
+
+async def test_claude_can_search_the_database_by_name_and_cite_the_match(live, monkeypatch):
+    from app.services.citations import cited_sources
+
+    sent, replies, read = live
+    searched = []
+
+    async def fake_retrieve(query):
+        searched.append(query)
+        return [dict(ALUMNI_CHUNK)]
+
+    async def fake_read(url, allowed):
+        read.append(url)
+        return "Join the Alumni Association." if url in allowed else None
+
+    monkeypatch.setattr(claude_service.rag_service, "retrieve_documents", fake_retrieve)
+    monkeypatch.setattr(page_fetch, "read_page", fake_read)
+    replies += [
+        reply("tool_use", database_call("Alumni Association")),
+        reply("tool_use", tool_call(ALUMNI, "r1")),
+        reply("end_turn", text("Ask the Alumni Association [2].")),
+    ]
+    documents = [dict(DOCS[0])]
+
+    answer = await claude_service.generate_answer("Did any actor attend SFSU?", documents)
+
+    assert searched == ["Alumni Association"]
+    result = sent[1]["messages"][-1]["content"][0]
+    assert result["is_error"] is False
+    assert f"[2] Alumni Relations and University Engagement\nSource: {ALUMNI}" in result["content"]
+    assert read == [ALUMNI]
+    assert "document [2]" in sent[2]["messages"][-1]["content"][0]["content"]
+    assert cited_sources(answer, documents) == [
+        {"title": "Alumni Relations and University Engagement", "url": ALUMNI}
+    ]
+
+
+async def test_a_database_match_already_retrieved_keeps_its_number(monkeypatch):
+    async def fake_retrieve(query):
+        return [{**ALUMNI_CHUNK, "source": PAGE, "building": {"name": "SSB"}}]
+
+    monkeypatch.setattr(claude_service.rag_service, "retrieve_documents", fake_retrieve)
+    documents = [dict(DOCS[0], buildings=[])]
+
+    request = await claude_service._with_page_results(
+        {"messages": []}, reply("tool_use", database_call("registrar")), [], 0, documents
+    )
+
+    assert len(documents) == 1
+    assert documents[0]["buildings"] == [{"name": "SSB"}]
+    assert "[1] Alumni Relations" in request["messages"][-1]["content"][0]["content"]
+
+
+async def test_an_empty_or_failed_database_search_is_reported_quietly(monkeypatch):
+    outcomes = [[], claude_service.rag_service.RetrievalError("down")]
+
+    async def fake_retrieve(query):
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(claude_service.rag_service, "retrieve_documents", fake_retrieve)
+    steps = []
+    timings = Timings()
+
+    for _ in range(2):
+        request = await claude_service._with_page_results(
+            {"messages": []}, reply("tool_use", database_call("zzz")), [], 0, [], steps, timings
+        )
+        result = request["messages"][-1]["content"][0]
+        assert result["is_error"] is True
+        assert result["content"] == claude_service.PAGE_UNAVAILABLE
+
+    assert steps[0] == {"label": "Searching the SFSU database for “zzz”", "url": None, "ok": False}
+    assert [s["kind"] for s in timings.stages] == ["rag", "rag"]
 
 
 async def test_claude_can_search_then_open_a_result(live, monkeypatch):
