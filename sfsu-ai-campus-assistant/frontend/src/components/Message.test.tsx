@@ -90,6 +90,35 @@ describe("Message", () => {
     expect(screen.queryByRole("link", { name: "Reading evil" })).not.toBeInTheDocument();
   });
 
+  it("shows how long the answer took and opens into each step's time", async () => {
+    const message: ChatMessage = {
+      role: "assistant",
+      text: "Arno Puder is the chair.",
+      timings: {
+        totalMs: 4230,
+        serverMs: 4000,
+        stages: [
+          { label: "Searching the SFSU database", kind: "rag", ms: 310 },
+          { label: "Choosing what to look up", kind: "model", ms: 1200 },
+          { label: "Reading www.sfsu.edu/departments/cs", kind: "browser", ms: 1500 },
+          { label: "Writing the answer", kind: "model", ms: 990 },
+        ],
+      },
+    };
+    render(<Message message={message} />);
+
+    const toggle = screen.getByRole("button", { name: /Took 4.2 s/ });
+    expect(screen.queryByText("Searching the SFSU database")).not.toBeInTheDocument();
+
+    await userEvent.click(toggle);
+
+    expect(screen.getByText("Searching the SFSU database")).toBeInTheDocument();
+    expect(screen.getByText("310 ms")).toBeInTheDocument();
+    expect(screen.getByText("1.5 s")).toBeInTheDocument();
+    expect(screen.getByText(/headless browser/)).toBeInTheDocument();
+    expect(screen.getByText(/Network and display: 230 ms/)).toBeInTheDocument();
+  });
+
   it("shows no lookup toggle when nothing was looked up", () => {
     render(<Message message={{ role: "assistant", text: "Hi" }} />);
     expect(screen.queryByRole("button", { name: /Used/ })).not.toBeInTheDocument();
