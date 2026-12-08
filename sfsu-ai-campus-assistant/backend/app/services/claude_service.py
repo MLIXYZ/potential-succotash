@@ -165,10 +165,12 @@ DATABASE_EMPTY = (
     "instructions."
 )
 LINK_REMINDER = (
-    "Before you answer: if you are going to point the student to an office, "
-    "department, association or page whose link is not in the context above, look "
-    "it up by name with search_database first (for example 'Alumni Association') "
-    "and give the link from the match. Point to one place, with its link.\n\n"
+    "Before you answer: when you have answered the question, stop; don't add a "
+    "place to go for more. Only when you can't answer and must send the student "
+    "somewhere: if that office, department, association or page has no link in the "
+    "context above, look it up by name with search_database first (for example "
+    "'Alumni Association') and give the link from the match, and name one place, "
+    "not several.\n\n"
 )
 REFUSAL_ANSWER = (
     "Sorry, I can't help with that one. For SFSU questions, try "
@@ -199,6 +201,23 @@ State University (CSU) system. Mascot: the Gators.
 - Faculty and staff directory: https://www.sfsu.edu/faculty-staff (a search for a \
 name is https://www.sfsu.edu/faculty-staff?letter=&search=SURNAME)
 - Departments and offices A-Z: https://www.sfsu.edu/departments
+- SFBRN: the San Francisco Bay Region Network, launched in 2026 in response to \
+financial pressures and enrollment shifts. It runs shared administrative, IT and \
+operational services for three CSU campuses: SFSU, Sonoma State University and \
+Cal State East Bay. Support and back-office work goes through the shared structure; \
+each campus keeps its own academic identity. What it covers:
+  - Information Technology Services (ITS), since January 30, 2026: accounts, login \
+and MFA, email, Wi-Fi (including eduroam), workstations, software, and systems such \
+as Box, the Campus Financial System (CFS) and Campus Solutions. SFSU's ITS (shown as \
+ITS/SFBRN): Administration Building (ADM) 125, (415) 338-1420, service@sfsu.edu, \
+https://www.sfsu.edu/departments/information-technology-services
+  - Procurement and Accounts Payable, since January 30, 2026: purchasing and vendor \
+payments.
+  - Human Resources and Payroll Services, since July 31, 2026: HR and payroll \
+requests for all three campuses, through the Network Support Center.
+  - Accounting and Financial Reporting, since July 31, 2026.
+  - Next (phase 3): Financial Aid has been approved to join, the first area outside \
+Administration and Finance.
 - Academic Bulletin (programs, courses, policies): https://bulletin.sfsu.edu/
 - Class schedule search (sections offered each term): \
 https://webapps.sfsu.edu/public/classservices/classsearch
@@ -225,7 +244,9 @@ SYSTEM_PROMPT = (
     "SFSU link), read it with read_page before answering and take the details from "
     "that page. Fall back to general knowledge only if the page couldn't be read, "
     "and then say so.\n"
-    "2. The campus basics provided below (no citation needed).\n"
+    "2. The campus basics provided below (no citation needed). State them plainly as "
+    "facts: never mention the campus basics, and never say that the retrieved pages "
+    "or documents don't cover something the basics answer.\n"
     "3. Your general knowledge, only when 1 and 2 don't cover the question. Then say "
     "plainly that the answer isn't from official SFSU sources and may be out of date, "
     "and point the student to the relevant office or page to confirm.\n"
