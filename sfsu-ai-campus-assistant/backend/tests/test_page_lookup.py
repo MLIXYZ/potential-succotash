@@ -245,6 +245,25 @@ async def test_page_lookups_stop_after_four_rounds(live):
     assert len(sent) == 6
 
 
+async def test_lookup_rounds_are_cached_within_the_four_cache_point_limit(live):
+    sent, replies, read = live
+    replies += [reply("tool_use", tool_call(PAGE, f"call{i}")) for i in range(5)]
+    replies.append(reply("end_turn", text("Final answer.")))
+
+    await claude_service.generate_answer("q", DOCS)
+
+    def cache_points(request):
+        blocks = list(request["system"])
+        for message in request["messages"]:
+            if isinstance(message["content"], list):
+                blocks += [b for b in message["content"] if isinstance(b, dict)]
+        return sum("cache_control" in b for b in blocks)
+
+    assert [cache_points(r) for r in sent] == [1, 2, 3, 4, 4, 4]
+    # The newest round's results carry the cache point the next round reads.
+    assert "cache_control" in sent[1]["messages"][-1]["content"][-1]
+
+
 async def test_tools_are_offered_even_without_documents_unless_switched_off(live, monkeypatch):
     sent, replies, _ = live
     replies += [reply("end_turn", text("A")), reply("end_turn", text("B"))]

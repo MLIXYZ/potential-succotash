@@ -74,7 +74,14 @@ async def test_live_request_shape(monkeypatch):
     assert req["model"] == "claude-haiku-5-5"
     assert req["max_tokens"] == claude_service.MAX_OUTPUT_TOKENS
     assert req["output_config"] == {"effort": "low"}
-    assert "Asia/Tokyo" in req["system"]
+    # The fixed instructions are cached; the date, which varies, comes after.
+    fixed, date = req["system"]
+    assert fixed["cache_control"] == {"type": "ephemeral"}
+    assert "Asia/Tokyo" not in fixed["text"]
+    assert "Asia/Tokyo" in date["text"] and "cache_control" not in date
+    assert fixed["text"] + "\n" + date["text"] == claude_service.system_prompt(
+        resolve_timezone("Asia/Tokyo")
+    )
     content = req["messages"][0]["content"]
     assert "[1] Calendar\nSource: https://x.sfsu.edu/cal" in content
     assert content.endswith("Student question: When?")
