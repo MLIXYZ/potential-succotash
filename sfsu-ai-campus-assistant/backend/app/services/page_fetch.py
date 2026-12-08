@@ -12,6 +12,20 @@ from app.services import page_browser
 logger = logging.getLogger(__name__)
 
 OFFICIAL_DOMAINS = ("sfsu.edu", "calstate.edu")
+# Approved sites: references the assistant may open directly, any page on them,
+# without the link having to come from a document or an earlier lookup. Each
+# entry also covers its subdomains, so "edu" is every *.edu site. Pages outside
+# sfsu.edu and calstate.edu are not SFSU sources. Add more with
+# APPROVED_SITES=host,host in backend/.env.
+APPROVED_SITES = (
+    "edu",                     # any university site, including SFSU and the Purdue OWL
+    "owl.purdue.edu",          # Purdue OWL: citation and writing style
+    "arxiv.org",               # preprints
+    "pubmed.ncbi.nlm.nih.gov", # medical and life-science articles
+    "pmc.ncbi.nlm.nih.gov",    # PubMed Central full text
+    "eric.ed.gov",             # education research
+    "doi.org",                 # DOI links; the article must land on an approved site
+)
 FETCH_TIMEOUT_SECONDS = 8.0
 MAX_BYTES = 1_500_000
 MAX_TEXT_CHARS = 6000
@@ -50,7 +64,13 @@ _MAIN = re.compile(r"<main\b.*?</main\s*>", re.IGNORECASE | re.DOTALL)
 _BREAK = re.compile(r"<(br|/p|/div|/li|/tr|/h[1-6]|/section|/article)\b[^>]*>", re.IGNORECASE)
 _ANCHOR = re.compile(r'<a\b[^>]*?href="([^"#][^"]*)"[^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL)
 _TAG = re.compile(r"<[^>]+>")
-_CHALLENGE = ("just a moment...", "attention required", "enable javascript and cookies")
+# Bot walls. Purdue's answers 200 OK with "The requested URL was rejected".
+_CHALLENGE = (
+    "just a moment...",
+    "attention required",
+    "enable javascript and cookies",
+    "the requested url was rejected",
+)
 
 _TRAILER = "\\n%{http_code}\\t%{url_effective}\\t%{content_type}"
 
@@ -74,13 +94,20 @@ def enabled() -> bool:
     return os.getenv("PAGE_LOOKUP", "true").lower() == "true"
 
 
+def _domains_from_env(name: str) -> tuple[str, ...]:
+    extra = os.getenv(name, "")
+    return tuple(d.strip().lower().lstrip(".") for d in extra.split(",") if "." in d.strip())
+
+
 def official_domains() -> tuple[str, ...]:
-    extra = os.getenv("OFFICIAL_DOMAINS", "")
-    added = tuple(d.strip().lower().lstrip(".") for d in extra.split(",") if "." in d.strip())
-    return OFFICIAL_DOMAINS + added
+    return OFFICIAL_DOMAINS + _domains_from_env("OFFICIAL_DOMAINS")
 
 
-def is_allowed(url: str) -> bool:
+def approved_sites() -> tuple[str, ...]:
+    return APPROVED_SITES + _domains_from_env("APPROVED_SITES")
+
+
+def _on(url: str, domains: tuple[str, ...]) -> bool:
     try:
         parts = urlsplit(url)
     except ValueError:
@@ -90,8 +117,20 @@ def is_allowed(url: str) -> bool:
         parts.scheme == "https"
         and parts.port in (None, 443)
         and not parts.username
-        and any(host == domain or host.endswith("." + domain) for domain in official_domains())
+        and any(host == domain or host.endswith("." + domain) for domain in domains)
     )
+
+
+def is_approved_site(url: str) -> bool:
+    return _on(url, approved_sites())
+
+
+def is_official(url: str) -> bool:
+    return _on(url, official_domains())
+
+
+def is_allowed(url: str) -> bool:
+    return _on(url, official_domains() + approved_sites())
 
 
 def allowed_urls(documents: list[dict]) -> list[str]:
@@ -180,12 +219,16 @@ def _usable(fetched: tuple[int, str, str, str] | None) -> tuple[str, list] | Non
 
 
 async def _download(url: str, rendered: bool = False) -> tuple[str, list] | None:
-    fetched = None if rendered else await _fetch(url)
-    _note_via("page")
-    if (rendered or _blocked(fetched)) and page_browser.enabled():
+    # Every page is read in headless Chrome (Playwright), as a student's browser
+    # would. curl is only the fallback for a server where the browser can't
+    # start (it then switches itself off and logs a warning).
+    if page_browser.enabled():
         _note_via("browser")
         fetched = await page_browser.fetch(url, wait_idle=rendered)
-    return _usable(fetched)
+        if fetched is not None or page_browser.enabled():
+            return _usable(fetched)
+    _note_via("page")
+    return _usable(await _fetch(url))
 
 
 async def _open(url: str, allowed: list[str], rendered: bool = False) -> str | None:
@@ -217,7 +260,8 @@ async def _open(url: str, allowed: list[str], rendered: bool = False) -> str | N
 
 
 async def read_page(url: str, allowed: list[str]) -> str | None:
-    if url not in allowed or not is_allowed(url):
+    # Official pages must have been linked to; approved sites can be opened directly.
+    if not is_allowed(url) or (url not in allowed and not is_approved_site(url)):
         return None
     return await _open(url, allowed)
 

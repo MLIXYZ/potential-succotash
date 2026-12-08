@@ -33,14 +33,17 @@ async def _ready():
             from playwright.async_api import async_playwright
 
             _playwright = await async_playwright().start()
-            _browser = await _playwright.chromium.launch(channel="chromium", headless=True)
+            # "chromium" is Playwright's own build of Chrome (`playwright install
+            # chromium`); "chrome" is Google Chrome itself (`playwright install chrome`).
+            channel = os.getenv("PAGE_BROWSER_CHANNEL", "chromium")
+            _browser = await _playwright.chromium.launch(channel=channel, headless=True)
             probe = await _browser.new_page()
             agent = await probe.evaluate("navigator.userAgent")
             agent = agent.replace("HeadlessChrome", "Chrome")
             await probe.close()
             _context = await _browser.new_context(user_agent=agent)
         except Exception:
-            logger.warning("Headless browser unavailable; page lookups will use curl only",
+            logger.warning("Headless browser unavailable; page lookups fall back to curl",
                            exc_info=True)
             await _shutdown()
             _unavailable = True
