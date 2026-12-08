@@ -530,3 +530,98 @@ async def test_lookup_steps_are_recorded_with_their_outcome(live, monkeypatch):
         },
         {"label": "Reading www.sfsu.edu/departments/registrar", "url": PAGE, "ok": True},
     ]
+
+
+CLASS_URL = (
+    "https://webapps.sfsu.edu/public/classservices/classsearch/results"
+    "?term=2273&classCategory=REG&subject=CSC&categoryNumber=220"
+)
+CLASS_ROW = [
+    '<a href="/public/classservices/classsearch/detail/2273/REG/3941" title="x">CSC 220 [01]</a>',
+    "LEC", "Data Structures", "3", 3941,
+    "<span>Lower Division</span><hr/><span>Permission # required</span>",
+    "<div class='row'><div>Mo We </div><div>11:00 AM - 12:15 PM</div>"
+    "<div>Humanities Building 471</div></div>",
+    'In-Person<div><span class="description-toggle">(see description)</span></div>',
+    "<div> Duc Ta</div>", "37", "60", "01", "23", "",
+]
+
+
+def test_class_search_builds_the_schedule_link_from_a_course_id_and_term():
+    from datetime import date
+
+    assert page_fetch.class_search_url("csc-220", "Spring 2027") == CLASS_URL
+    assert page_fetch.search_url(" CSC  220 ", "classes", "2273") == CLASS_URL
+    assert page_fetch.class_search_url("CSC", "fall 26") == (
+        "https://webapps.sfsu.edu/public/classservices/classsearch/results"
+        "?term=2267&classCategory=REG&subject=CSC"
+    )
+    assert page_fetch.class_search_url("C J 300", "Winter 2027").endswith(
+        "term=2271&classCategory=REG&subject=C+J&categoryNumber=300"
+    )
+    assert page_fetch.class_search_url("data structures class", "Spring 2027") is None
+    assert page_fetch.class_term(None, date(2026, 12, 8)) == ("2273", "Spring 2027")
+    assert page_fetch.class_term(None, date(2027, 3, 1)) == ("2273", "Spring 2027")
+    assert page_fetch.class_term(None, date(2027, 6, 1)) == ("2277", "Fall 2027")
+    assert page_fetch.class_term("fall", date(2026, 12, 8)) == ("2267", "Fall 2026")
+    assert page_fetch.class_term("summer", date(2026, 12, 8)) == ("2275", "Summer 2027")
+
+
+async def test_class_search_lists_the_sections_and_caches_them(monkeypatch):
+    calls = []
+    rows = [CLASS_ROW]
+
+    async def fake_classes(url):
+        calls.append(url)
+        return rows
+
+    monkeypatch.setattr(page_fetch, "_fetch_classes", fake_classes)
+    page_fetch._cache.clear()
+    allowed = []
+    details = "https://webapps.sfsu.edu/public/classservices/classsearch/detail/2273/REG/3941"
+
+    found = await page_fetch.search("CSC 220", "classes", allowed, "Spring 2027")
+
+    assert found == (
+        f"Class schedule for CSC 220, Spring 2027:\nPage: {CLASS_URL}\n1 sections listed:\n"
+        "- CSC 220 [01] Data Structures | LEC | 3 units | class number 3941"
+        " | Mo We 11:00 AM - 12:15 PM Humanities Building 471 | In-Person"
+        " | instructor: Duc Ta | seats remaining: 37 | waitlist spots remaining: 60"
+        f" | Lower Division ; Permission # required | details: {details}"
+    )
+    assert allowed == [CLASS_URL, details]
+    await page_fetch.class_search("csc-220", "2273", [])
+    assert calls == [CLASS_URL]
+
+    page_fetch._cache.clear()
+    rows = []
+    assert "No sections of CSC 220" in await page_fetch.class_search("CSC 220", "2273", [])
+    page_fetch._cache.clear()
+    rows = None
+    assert await page_fetch.class_search("CSC 220", "2273", []) is None
+    assert await page_fetch.class_search("which classes", "2273", []) is None
+
+
+async def test_a_class_search_result_is_a_citable_document(monkeypatch):
+    async def fake_class_search(query, term, allowed):
+        return f"Class schedule for CSC 220, Spring 2027:\nPage: {CLASS_URL}\n- CSC 220 [01]"
+
+    monkeypatch.setattr(page_fetch, "class_search", fake_class_search)
+    response = reply(
+        "tool_use",
+        SimpleNamespace(type="tool_use", id="c", name="search_sfsu",
+                        input={"query": "CSC 220", "site": "classes", "term": "Spring 2027"}),
+    )
+    documents, steps = [], []
+
+    request = await claude_service._with_page_results(
+        {"messages": []}, response, [], 0, documents, steps, Timings()
+    )
+
+    result = request["messages"][-1]["content"][0]
+    assert result["is_error"] is False and "document [1]" in result["content"]
+    assert documents[0]["title"] == "Class schedule for CSC 220, Spring 2027"
+    assert documents[0]["source"] == CLASS_URL
+    assert steps == [
+        {"label": "Searching the class schedule for “CSC 220”", "url": CLASS_URL, "ok": True}
+    ]

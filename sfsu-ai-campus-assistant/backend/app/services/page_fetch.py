@@ -1,10 +1,12 @@
 import asyncio
 import contextvars
 import html
+import json
 import logging
 import os
 import re
 import time
+from datetime import date
 from urllib.parse import quote_plus, urljoin, urlsplit
 
 from app.services import page_browser
@@ -42,6 +44,15 @@ SEARCH_URLS = {
     "people": "https://www.sfsu.edu/faculty-staff?letter=&search={}",
 }
 PROFILE_URL = "https://www.sfsu.edu/faculty-staff/{}"
+CLASS_SITE = "classes"
+CLASS_SEARCH_URL = (
+    "https://webapps.sfsu.edu/public/classservices/classsearch/results"
+    "?term={}&classCategory=REG&subject={}"
+)
+CLASS_RESULTS_URL = "https://webapps.sfsu.edu/public/classservices/searchresultsjson"
+MAX_CLASS_ROWS = 40
+TERM_DIGITS = {"winter": 1, "spring": 3, "summer": 5, "fall": 7}
+TERM_LAST_MONTH = {"winter": 1, "spring": 5, "summer": 8, "fall": 12}
 
 BROWSER_HEADERS = {
     "User-Agent": (
@@ -64,6 +75,9 @@ _MAIN = re.compile(r"<main\b.*?</main\s*>", re.IGNORECASE | re.DOTALL)
 _BREAK = re.compile(r"<(br|/p|/div|/li|/tr|/h[1-6]|/section|/article)\b[^>]*>", re.IGNORECASE)
 _ANCHOR = re.compile(r'<a\b[^>]*?href="([^"#][^"]*)"[^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL)
 _TAG = re.compile(r"<[^>]+>")
+_COURSE = re.compile(r"([A-Za-z]{1,5}(?: [A-Za-z]{1,4})?)[ \-]*(\d{1,4}[A-Za-z]{0,2})?")
+_TERM = re.compile(r"(winter|spring|summer|fall)(?:\D*(\d{4}|\d{2}))?\b")
+_TERM_CODE = re.compile(r"2(\d\d)([1357])")
 # Bot walls. Purdue's answers 200 OK with "The requested URL was rejected".
 _CHALLENGE = (
     "just a moment...",
@@ -74,7 +88,7 @@ _CHALLENGE = (
 
 _TRAILER = "\\n%{http_code}\\t%{url_effective}\\t%{content_type}"
 
-_cache: dict[str, tuple[float, tuple[str, list] | None]] = {}
+_cache: dict[str, tuple[float, tuple[str, list] | list | None]] = {}
 
 # How the pages for the current lookup were read: "page" (a plain request),
 # "browser" (the headless browser) or "cache". Each lookup runs in its own
@@ -266,14 +280,147 @@ async def read_page(url: str, allowed: list[str]) -> str | None:
     return await _open(url, allowed)
 
 
-def search_url(query: str, site: str) -> str | None:
+def class_term(term: str | None, today: date | None = None) -> tuple[str, str]:
+    today = today or date.today()
+    text = (term or "").strip().lower()
+    coded = _TERM_CODE.fullmatch(text)
+    if coded:
+        season = next(name for name, digit in TERM_DIGITS.items() if str(digit) == coded[2])
+        return text, f"{season.title()} 20{coded[1]}"
+    named = _TERM.search(text)
+    if named:
+        season = named[1]
+        if named[2]:
+            year = 2000 + int(named[2]) % 100
+        else:
+            year = today.year + (today.month > TERM_LAST_MONTH[season])
+    elif today.month <= 4:
+        season, year = "spring", today.year
+    elif today.month <= 10:
+        season, year = "fall", today.year
+    else:
+        season, year = "spring", today.year + 1
+    return f"2{year % 100:02d}{TERM_DIGITS[season]}", f"{season.title()} {year}"
+
+
+def class_course(query: str) -> tuple[str, str] | None:
+    found = _COURSE.fullmatch(" ".join(query.split()))
+    if not found:
+        return None
+    return found[1].upper(), (found[2] or "").upper()
+
+
+def class_search_url(query: str, term: str | None = None) -> str | None:
+    course = class_course(query)
+    if course is None:
+        return None
+    subject, number = course
+    url = CLASS_SEARCH_URL.format(class_term(term)[0], quote_plus(subject))
+    return f"{url}&categoryNumber={quote_plus(number)}" if number else url
+
+
+def _cell(value) -> str:
+    text = _TAG.sub(" ", re.sub(r"<hr\s*/?>", "; ", str(value), flags=re.IGNORECASE))
+    return re.sub(r"\s+", " ", html.unescape(text)).strip()
+
+
+def _class_row(row: list, allowed: list[str]) -> str | None:
+    if len(row) < 11:
+        return None
+    link = _ANCHOR.search(str(row[0]))
+    mode = re.split(r"<div", str(row[7]), maxsplit=1)[0]
+    line = (
+        f"- {_cell(row[0])} {_cell(row[2])} | {_cell(row[1])} | {_cell(row[3])} units"
+        f" | class number {_cell(row[4])} | {_cell(row[6]) or 'meeting time not listed'}"
+        f" | {_cell(mode)} | instructor: {_cell(row[8]) or 'not listed'}"
+        f" | seats remaining: {_cell(row[9])} | waitlist spots remaining: {_cell(row[10])}"
+    )
+    notes = _cell(row[5])
+    if notes:
+        line += f" | {notes}"
+    if link:
+        details = urljoin(CLASS_RESULTS_URL, html.unescape(link[1]))
+        if is_allowed(details):
+            if details not in allowed and len(allowed) < MAX_ALLOWED:
+                allowed.append(details)
+            line += f" | details: {details}"
+    return line
+
+
+async def _fetch_classes(url: str) -> list | None:
+    command = [
+        "curl", "--silent", "--fail", "--compressed", "--location", "--max-redirs", "3",
+        "--proto", "=https", "--proto-redir", "=https", "--cookie", "",
+        "--max-time", str(int(FETCH_TIMEOUT_SECONDS)), "--max-filesize", str(MAX_BYTES),
+    ]
+    for name, value in BROWSER_HEADERS.items():
+        command += ["--header", f"{name}: {value}"]
+    command += ["--output", os.devnull, url, "--output", "-", CLASS_RESULTS_URL]
+    process = await asyncio.create_subprocess_exec(
+        *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
+    )
+    try:
+        output, _ = await asyncio.wait_for(process.communicate(), 2 * FETCH_TIMEOUT_SECONDS + 2)
+    except asyncio.TimeoutError:
+        process.kill()
+        await process.wait()
+        return None
+    if process.returncode != 0:
+        return None
+    try:
+        rows = json.loads(output.decode("utf-8", "replace")).get("aaData")
+    except (ValueError, AttributeError):
+        return None
+    return rows if isinstance(rows, list) else None
+
+
+async def class_search(query: str, term: str | None, allowed: list[str]) -> str | None:
+    url = class_search_url(query, term)
+    if url is None:
+        return None
+    cached = _cache.get(url)
+    if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
+        rows = cached[1]
+        if fetched_via.get() is None:
+            fetched_via.set("cache")
+    else:
+        _note_via("page")
+        try:
+            rows = await _fetch_classes(url)
+        except OSError:
+            logger.info("Class search failed for %s", url)
+            rows = None
+        if rows is None:
+            return None
+        if len(_cache) >= CACHE_ENTRIES:
+            _cache.pop(next(iter(_cache)))
+        _cache[url] = (time.monotonic(), rows)
+    if url not in allowed:
+        allowed.append(url)
+    course = " ".join(class_course(query)).strip()
+    heading = f"Class schedule for {course}, {class_term(term)[1]}:\nPage: {url}"
+    lines = [line for line in (_class_row(row, allowed) for row in rows[:MAX_CLASS_ROWS]) if line]
+    if not lines:
+        return f"{heading}\nNo sections of {course} are listed for this term."
+    if len(rows) > MAX_CLASS_ROWS:
+        lines.append(f"({len(rows) - MAX_CLASS_ROWS} more sections are on the page.)")
+    return "\n".join([heading, f"{len(rows)} sections listed:", *lines])
+
+
+def search_url(query: str, site: str, term: str | None = None) -> str | None:
+    if site == CLASS_SITE:
+        return class_search_url(query, term)
     query = " ".join(query.split())[:MAX_QUERY_CHARS]
     if not query or site not in SEARCH_URLS:
         return None
     return SEARCH_URLS[site].format(quote_plus(query))
 
 
-async def search(query: str, site: str, allowed: list[str]) -> str | None:
+async def search(
+    query: str, site: str, allowed: list[str], term: str | None = None
+) -> str | None:
+    if site == CLASS_SITE:
+        return await class_search(query, term, allowed)
     query = " ".join(query.split())[:MAX_QUERY_CHARS]
     if not query or site not in SEARCH_URLS:
         return None
@@ -293,7 +440,7 @@ async def search(query: str, site: str, allowed: list[str]) -> str | None:
 async def _check(urls: list[str]) -> None:
     for url in urls:
         site, _, query = url.partition(":")
-        if site in SEARCH_URLS:
+        if site in SEARCH_URLS or site == CLASS_SITE:
             started = time.monotonic()
             found = await search(query, site, [])
             seconds = time.monotonic() - started

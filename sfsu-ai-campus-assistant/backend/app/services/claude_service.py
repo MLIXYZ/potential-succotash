@@ -21,7 +21,7 @@ CAMPUS_TZ = ZoneInfo("America/Los_Angeles")
 # Covers the model's (adaptive) thinking plus the visible answer. Answer length
 # is controlled by the prompt ("Keep answers short"); this is only a ceiling, and
 # a tight one cut answers off mid-sentence once thinking used part of it.
-MAX_OUTPUT_TOKENS = 2000
+MAX_OUTPUT_TOKENS = 3500
 # Short factual Q&A over retrieved context: low effort keeps thinking (and
 # latency/cost) small. Override with ASSISTANT_CLAUDE_EFFORT=medium|high if quality needs it.
 DEFAULT_EFFORT = "low"
@@ -98,13 +98,30 @@ SEARCH_TOOL = {
         "department and public work contact), and 'www' for offices, services, "
         "deadlines and everything else. To find who holds a role, such as a dean or "
         "the CIO, search 'www' for the role or open the office's page; the directory "
-        "only searches names. Counts toward the same four-lookup limit as read_page."
+        "only searches names. Use site 'classes' for the class schedule: which "
+        "sections of a course are offered in a term, their days, times, rooms, "
+        "instructors, instruction mode, open seats and waitlist. There the query must "
+        "be a course ID, subject plus number, such as 'CSC 220' (a subject alone, "
+        "'CSC', lists every class in it, and is only for when the student asks for "
+        "the whole subject), and term is the semester, such as 'Spring 2027'; when "
+        "the student names no term, leave it out and the upcoming one is used. If the "
+        "student wants class sections but has not given a course ID, do not search: "
+        "ask them for it, like CSC-220. A 'classes' result is the schedule page "
+        "itself with a document number: cite it directly, and say which term it is "
+        "for. Counts toward the same four-lookup limit as read_page."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
-            "query": {"type": "string", "description": "A few keywords, or a person's name."},
-            "site": {"type": "string", "enum": ["www", "bulletin", "people"]},
+            "query": {
+                "type": "string",
+                "description": "A few keywords, a person's name, or a course ID like CSC 220.",
+            },
+            "site": {"type": "string", "enum": ["www", "bulletin", "people", "classes"]},
+            "term": {
+                "type": "string",
+                "description": "Only for site 'classes': the semester, such as 'Fall 2026'.",
+            },
         },
         "required": ["query", "site"],
         "additionalProperties": False,
@@ -140,6 +157,8 @@ State University (CSU) system. Mascot: the Gators.
 name is https://www.sfsu.edu/faculty-staff?letter=&search=SURNAME)
 - Departments and offices A-Z: https://www.sfsu.edu/departments
 - Academic Bulletin (programs, courses, policies): https://bulletin.sfsu.edu/
+- Class schedule search (sections offered each term): \
+https://webapps.sfsu.edu/public/classservices/classsearch
 - Citing sources and formatting papers (APA, MLA, Chicago, IEEE and more): the \
 Purdue OWL, Purdue University's writing guide (not an SFSU site), \
 https://owl.purdue.edu/owl/research_and_citation/resources.html
@@ -299,8 +318,8 @@ sfsu.edu and calstate.edu, plus approved reference sites (any .edu site such as 
 the Purdue OWL citation guide, arXiv, PubMed, PubMed Central, ERIC and DOI links), \
 in a headless Chrome browser; follow links on them, \
 and search the SFSU website, the \
-Academic Bulletin and the faculty and staff directory, up to four lookups per \
-question.
+Academic Bulletin, the faculty and staff directory and the class schedule (by \
+course ID, such as CSC 220, and term), up to four lookups per question.
 - Maps: for where-is questions you show the building on an OpenStreetMap map, and \
 for how-far questions you give the straight-line distance and draw both places.
 - The app: a React and Material UI front end, a Python FastAPI back end, answers \
@@ -476,12 +495,14 @@ def _approved_page_title(url: str) -> str:
     return f"{site}: {name[:1].upper()}{name[1:]}" if name else site
 
 
-def _page_document(documents: list[dict], url: str) -> int:
+def _page_document(documents: list[dict], url: str, title: str | None = None) -> int:
     for number, doc in enumerate(documents, start=1):
         if doc["source"] == url:
             return number
     linked_from = next((doc["title"] for doc in documents if url in doc["content"]), None)
-    if page_fetch.is_approved_site(url) and not page_fetch.is_official(url):
+    if title:
+        pass
+    elif page_fetch.is_approved_site(url) and not page_fetch.is_official(url):
         title = _approved_page_title(url)
     else:
         title = f"{linked_from} (linked page)" if linked_from else url
@@ -516,7 +537,10 @@ async def _with_page_results(
             if block.name == READ_PAGE_TOOL["name"] and isinstance(url, str):
                 text = await page_fetch.read_page(url, pages)
             elif block.name == SEARCH_TOOL["name"] and isinstance(query, str):
-                text = await page_fetch.search(query, str(args.get("site")), pages)
+                if args.get("site") == page_fetch.CLASS_SITE:
+                    text = await page_fetch.class_search(query, _term(args), pages)
+                else:
+                    text = await page_fetch.search(query, str(args.get("site")), pages)
         return text, elapsed_ms(start), page_fetch.fetched_via.get()
 
     looked_up = await asyncio.gather(*(lookup(block) for block in blocks))
@@ -536,7 +560,15 @@ async def _with_page_results(
                     )
                     failed = False
             elif block.name == SEARCH_TOOL["name"] and isinstance(query, str):
-                if text:
+                if text and args.get("site") == page_fetch.CLASS_SITE:
+                    url = page_fetch.class_search_url(query, _term(args))
+                    number = _page_document(documents, url, text.split(":\n", 1)[0])
+                    content = (
+                        f"This page is document [{number}]. Put [{number}] after every "
+                        f"fact you take from it.\n{text}"
+                    )
+                    failed = False
+                elif text:
                     content = (
                         "Search results (not a source: open a result with read_page "
                         f"and cite that page):\n{text}"
@@ -596,7 +628,17 @@ class Activity(str):
     pass
 
 
-_SEARCH_PLACES = {"www": "sfsu.edu", "bulletin": "the Bulletin", "people": "the staff directory"}
+_SEARCH_PLACES = {
+    "www": "sfsu.edu",
+    "bulletin": "the Bulletin",
+    "people": "the staff directory",
+    "classes": "the class schedule",
+}
+
+
+def _term(args: dict) -> str | None:
+    term = args.get("term")
+    return term if isinstance(term, str) else None
 
 
 def _describe(block) -> tuple[str, str | None] | None:
@@ -610,7 +652,7 @@ def _describe(block) -> tuple[str, str | None] | None:
         site = block.input.get("site")
         place = _SEARCH_PLACES.get(site, "sfsu.edu")
         label = f"Searching {place} for “{query[:ACTIVITY_CHARS]}”"
-        return label, page_fetch.search_url(query, str(site))
+        return label, page_fetch.search_url(query, str(site), _term(block.input))
     return None
 
 
