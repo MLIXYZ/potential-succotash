@@ -20,13 +20,13 @@ OFFICIAL_DOMAINS = ("sfsu.edu", "calstate.edu")
 # sfsu.edu and calstate.edu are not SFSU sources. Add more with
 # APPROVED_SITES=host,host in backend/.env.
 APPROVED_SITES = (
-    "edu",                     # any university site, including SFSU and the Purdue OWL
-    "owl.purdue.edu",          # Purdue OWL: citation and writing style
-    "arxiv.org",               # preprints
-    "pubmed.ncbi.nlm.nih.gov", # medical and life-science articles
-    "pmc.ncbi.nlm.nih.gov",    # PubMed Central full text
-    "eric.ed.gov",             # education research
-    "doi.org",                 # DOI links; the article must land on an approved site
+    "edu",                      # any university site, including SFSU and the Purdue OWL
+    "owl.purdue.edu",           # Purdue OWL: citation and writing style
+    "arxiv.org",                # preprints
+    "pubmed.ncbi.nlm.nih.gov",  # medical and life-science articles
+    "pmc.ncbi.nlm.nih.gov",     # PubMed Central full text
+    "eric.ed.gov",              # education research
+    "doi.org",                  # DOI links; the article must land on an approved site
 )
 FETCH_TIMEOUT_SECONDS = 8.0
 MAX_BYTES = 1_500_000

@@ -76,7 +76,10 @@ async def test_a_failed_read_is_not_cached(served):
     assert calls == [PAGE, PAGE]
 
 
-OWL = "https://owl.purdue.edu/owl/research_and_citation/apa_style/apa_formatting_and_style_guide/general_format.html"
+OWL = (
+    "https://owl.purdue.edu/owl/research_and_citation/apa_style/"
+    "apa_formatting_and_style_guide/general_format.html"
+)
 
 
 async def test_an_approved_site_can_be_opened_without_being_linked(served):
@@ -121,9 +124,10 @@ def test_more_approved_sites_can_be_added(monkeypatch):
 
 
 def test_approved_pages_get_a_readable_source_title():
-    assert claude_service._approved_page_title(OWL) == "Purdue OWL: General format"
-    assert claude_service._approved_page_title("https://owl.purdue.edu/owl/index.html") == "Purdue OWL"
-    assert claude_service._approved_page_title("https://arxiv.org/abs/1706.03762") == "arxiv.org: 1706.03762"
+    title = claude_service._approved_page_title
+    assert title(OWL) == "Purdue OWL: General format"
+    assert title("https://owl.purdue.edu/owl/index.html") == "Purdue OWL"
+    assert title("https://arxiv.org/abs/1706.03762") == "arxiv.org: 1706.03762"
 
 
 def test_sfsu_pages_keep_their_usual_source_title():
